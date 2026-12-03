@@ -1,7 +1,7 @@
-/* app.js — giao diện luyện SQL BRAVO: phiếu trả lời, làm bài, chấm, thi thử. */
+/* app.js — giao diện luyện SQL: phiếu trả lời, làm bài, chấm, thi thử. */
 {
 'use strict';
-const D = window.BRAVO_DATA;
+const D = window.SQL_DATA;
 const QS = D.questions;
 const byId = new Map(QS.map(q => [q.id, q]));
 const groupName = new Map();
@@ -14,9 +14,14 @@ const gradable = q => !!(q.ref || (q.check && (q.check.verify || q.check.probes)
 const work = $('#work');
 
 /* ---------- lưu tiến độ trong trình duyệt ---------- */
-const KEY = 'bravo-sql-v1';
-const S = { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, ck: {}, essay: {}, last: 'B1', exam: null, lastExam: null, filter: 'all', sandbox: '' };
-try { const raw = localStorage.getItem(KEY); if (raw) Object.assign(S, JSON.parse(raw)); } catch (e) { /* không lưu được: vẫn dùng bình thường */ }
+const KEY = 'sql-practice-v1', OLD_KEY = 'bravo-sql-v1';   // khóa cũ: chuyển tiến độ đã lưu sang khóa mới
+const S = { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, ck: {}, last: 'B1', exam: null, lastExam: null, filter: 'all', sandbox: '' };
+try {
+  const raw = localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY);
+  if (raw) Object.assign(S, JSON.parse(raw));
+  delete S.essay;
+  if (S.exam) { S.exam.ids = (S.exam.ids || []).filter(id => byId.has(id)); if (!S.exam.ids.length) S.exam = null; }   // đề thi cũ có thể chứa câu đã bỏ
+} catch (e) { /* không lưu được: vẫn dùng bình thường */ }
 let saveTimer = 0;
 function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* bỏ qua */ } }, 250); }
 let search = '';
@@ -99,7 +104,6 @@ function examActive() { return !!(S.exam && !S.exam.result); }
 function examAnswered(q) {
   if (!S.exam) return false;
   if (q.part === 'A') return !!S.exam.choice[q.id];
-  if (q.part === 'D') return !!(S.exam.essay[q.id] || '').trim();
   return !!(S.exam.ans[q.id] || '').trim();
 }
 function listIds() {
@@ -189,7 +193,7 @@ function wireEditor(ta, onChange, onSubmit) {
 }
 function renderQuestion(q) {
   const exam = examActive() && S.exam.ids.includes(q.id);
-  if (q.part === 'A') renderA(q, exam); else if (q.part === 'D') renderD(q, exam); else renderSql(q, exam);
+  if (q.part === 'A') renderA(q, exam); else renderSql(q, exam);
   onEngine();
 }
 function renderA(q, exam) {
@@ -212,16 +216,6 @@ function renderA(q, exam) {
   work.innerHTML = h;
 }
 function nextLink(q) { const ids = navIds(q.id), i = ids.indexOf(q.id); return i >= 0 && i < ids.length - 1 ? `<a class="btn primary" href="#${ids[i + 1]}">Câu tiếp: ${ids[i + 1]} →</a>` : ''; }
-function renderD(q, exam) {
-  const val = exam ? (S.exam.essay[q.id] || '') : (S.essay[q.id] || '');
-  let h = qHead(q) + `<h2 class="dtitle">${esc(q.title)}</h2>` +
-    `<div class="ed prose"><div class="edbar"><label for="essay">Bài viết của bạn</label><span>Gạch đầu dòng, viết như thi giấy</span></div><textarea id="essay" class="prose" spellcheck="false" placeholder="- …">${esc(val)}</textarea></div>`;
-  if (exam) h += `<p class="note exam">Đang thi thử: nộp bài xong mới xem đáp án.</p>`;
-  else h += `<div class="actions"><button class="primary" data-act="answer">${S.seen[q.id] ? 'Đáp án' : 'Xem đáp án'}</button></div><div id="out"></div><section id="ans" class="answer md" hidden></section>`;
-  work.innerHTML = h;
-  const ta = $('#essay');
-  ta.addEventListener('input', () => { if (exam) { S.exam.essay[q.id] = ta.value; renderSheet(); renderStats(); } else S.essay[q.id] = ta.value; save(); });
-}
 function renderSql(q, exam) {
   const g = gradable(q);
   const val = exam ? (S.exam.ans[q.id] || '') : (S.ans[q.id] || '');
@@ -270,7 +264,7 @@ function showAnswer(q) {
   const ans = $('#ans'); if (!ans) return;
   if (!ans.hidden) { ans.hidden = true; return; }
   S.seen[q.id] = true; save(); renderSheet();
-  const self = (q.part === 'D' || (q.part === 'C' && !gradable(q)))
+  const self = (q.part === 'C' && !gradable(q))
     ? `<div class="selfgrade"><span>Tự đánh giá:</span><button data-act="self-ok">Mình làm đúng</button><button data-act="self-wrong">Còn thiếu / sai</button></div>` : '';
   ans.innerHTML = `<h4>Đáp án</h4>${q.answer}${self}`;
   decorateCode(ans, q);
@@ -362,7 +356,6 @@ function renderGuide() {
     <li>Tiến độ và bài làm được lưu trong trình duyệt này.</li>
   </ul>
   <div class="actions"><button class="ghost" data-act="reset-progress">Xóa toàn bộ tiến độ</button></div></section>
-  <section class="guide md"><h3>Bài test BRAVO: biết gì, chưa biết gì</h3>${D.intro.known}</section>
   <section class="guide md"><h3>Lịch ôn 6 ngày</h3>${D.intro.plan}</section>
   <section class="guide md"><h3>Nguồn luyện thêm</h3>${D.intro.sources}</section>`;
 }
@@ -384,7 +377,6 @@ function renderExam() {
       <label>Trắc nghiệm<input id="nA" type="number" min="0" max="52" value="10"></label>
       <label>Viết truy vấn<input id="nB" type="number" min="0" max="46" value="15"></label>
       <label>DDL · DML · T-SQL<input id="nC" type="number" min="0" max="12" value="5"></label>
-      <label>Tự luận<input id="nD" type="number" min="0" max="12" value="0"></label>
       <label>Thời gian (phút)<input id="mins" type="number" min="5" max="240" value="60"></label>
       <button class="primary" type="submit">Bắt đầu</button>
     </form>
@@ -393,9 +385,9 @@ function renderExam() {
     e.preventDefault();
     const n = id => Math.max(0, Math.floor(+$('#' + id).value || 0));
     const pick = (p, k) => shuffle(QS.filter(q => q.part === p).map(q => q.id)).slice(0, k).sort(natural);
-    const ids = [...pick('A', n('nA')), ...pick('B', n('nB')), ...pick('C', n('nC')), ...pick('D', n('nD'))];
+    const ids = [...pick('A', n('nA')), ...pick('B', n('nB')), ...pick('C', n('nC'))];
     if (!ids.length) return;
-    S.exam = { ids, start: Date.now(), minutes: Math.max(5, n('mins')), ans: {}, choice: {}, essay: {}, result: null };
+    S.exam = { ids, start: Date.now(), minutes: Math.max(5, n('mins')), ans: {}, choice: {}, result: null };
     save(); location.hash = '#' + ids[0];
   });
 }
@@ -409,7 +401,7 @@ function submitExam() {
       if (q.part === 'A') {
         const c = S.exam.choice[id];
         res[id] = { status: c && q.correct.includes(c) ? 'ok' : 'wrong', note: c ? `Bạn chọn ${c}, đáp án ${q.correct.join(', ')}` : 'Bỏ trống' };
-      } else if (q.part === 'D' || !gradable(q)) {
+      } else if (!gradable(q)) {
         res[id] = { status: 'self', note: 'Tự so với đáp án' };
       } else {
         const sql = S.exam.ans[id] || '';
@@ -442,19 +434,19 @@ function examScore() {
 function renderExamResult() {
   const r = S.exam.result, sc = examScore();
   const used = Math.round(((S.exam.end || Date.now()) - S.exam.start) / 60000);
-  const byPart = ['A', 'B', 'C', 'D'].map(p => {
+  const byPart = D.parts.map(p => p.id).map(p => {
     const ids = S.exam.ids.filter(id => id[0] === p); if (!ids.length) return '';
     const okN = ids.filter(id => r[id].status === 'ok').length, self = ids.filter(id => r[id].status === 'self').length;
     return `<div class="stat"><b>${okN}/${ids.length - self || ids.length}</b><span>${esc(D.parts.find(x => x.id === p).name)}${self ? ' · tự chấm' : ''}</span></div>`;
   }).join('');
   const rows = S.exam.ids.map(id => {
     const q = byId.get(id), x = r[id];
-    const mine = q.part === 'A' ? '' : q.part === 'D' ? (S.exam.essay[id] || '') : (S.exam.ans[id] || '');
+    const mine = q.part === 'A' ? '' : (S.exam.ans[id] || '');
     return `<li class="p-${x.status}"><span class="mark" aria-hidden="true">${MARK[x.status]}</span><div><a href="#${id}"><b>${id}</b></a> <span class="muted">${WORD[x.status]}</span><p class="small">${esc(x.note || '')}</p>${mine ? `<details><summary>Bài làm của bạn</summary><pre><code>${esc(mine)}</code></pre></details>` : ''}</div></li>`;
   }).join('');
   work.innerHTML = `<h2>Kết quả thi thử</h2>
     <div class="scorebar"><div class="big"><b>${sc.pct}%</b><span>${sc.score}/${sc.total} câu chấm tự động · gần đúng tính nửa câu · làm trong ${used} phút</span></div><div class="stats">${byPart}</div></div>
-    <p class="muted">Câu tự luận và câu T-SQL không chấm tự động được: mở câu đó, xem đáp án rồi tự đánh giá.</p>
+    <p class="muted">Câu T-SQL chỉ chạy được trên SQL Server (procedure, function, trigger…) không chấm tự động được: mở câu đó, xem đáp án rồi tự đánh giá.</p>
     <div class="actions"><button class="primary" data-act="exam-exit">Kết thúc, về chế độ luyện</button><button data-act="exam-new">Làm đề mới</button></div>
     <ul class="parts results">${rows}</ul>`;
 }
@@ -536,7 +528,7 @@ document.addEventListener('click', e => {
     case 'exam-exit': exitExam(); location.hash = '#' + (S.last && byId.has(S.last) ? S.last : 'B1'); break;
     case 'exam-new': exitExam(); route(); break;
     case 'reset-progress':
-      if (b.dataset.armed) { Object.assign(S, { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, ck: {}, essay: {}, exam: null, lastExam: null }); save(); renderSheet(); renderStats(); b.textContent = 'Đã xóa toàn bộ tiến độ'; delete b.dataset.armed; }
+      if (b.dataset.armed) { Object.assign(S, { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, ck: {}, exam: null, lastExam: null }); save(); renderSheet(); renderStats(); b.textContent = 'Đã xóa toàn bộ tiến độ'; delete b.dataset.armed; }
       else { b.dataset.armed = '1'; b.textContent = 'Bấm lần nữa để xóa hết'; }
       break;
   }

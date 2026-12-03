@@ -1,9 +1,11 @@
-// Build data.js for the BRAVO SQL practice app from the markdown source.
-// Usage: node tools/build.cjs  (mặc định đọc ../../Bravo-SQL-Luyen-Thi.md, ghi ../data.js)
+// Build data.js for the SQL practice app from the markdown source.
+// Usage: node tools/build.cjs  (mặc định đọc file markdown nguồn ở thư mục cha của repo, ghi ../data.js)
 //    or: node build.cjs <md> <tsql.js> <marked.umd.js> <out data.js>
 const fs = require('fs');
 const path = require('path');
-const [mdPath = path.join(__dirname, '..', '..', 'Bravo-SQL-Luyen-Thi.md'), tsqlPath = path.join(__dirname, '..', 'tsql.js'),
+const srcDir = path.join(__dirname, '..', '..');
+const defaultMd = () => { const f = fs.readdirSync(srcDir).find(n => /SQL-Luyen-Thi\.md$/i.test(n)); if (!f) throw new Error('Không thấy file *SQL-Luyen-Thi.md ở ' + srcDir + '; truyền đường dẫn file markdown làm tham số đầu tiên.'); return path.join(srcDir, f); };
+const [mdPath = defaultMd(), tsqlPath = path.join(__dirname, '..', 'tsql.js'),
        markedPath = path.join(__dirname, 'marked.umd.js'), outPath = path.join(__dirname, '..', 'data.js')] = process.argv.slice(2);
 const TSQL = require(tsqlPath);
 const { marked } = require(markedPath);
@@ -22,12 +24,13 @@ const warn = [];
 /* ---------- sections ---------- */
 const secStart = re => L.findIndex(l => re.test(l));
 const until = (from, stopRe) => { let j = from + 1; while (j < L.length && !stopRe.test(L[j])) j++; return j; };
-const sec0 = secStart(/^## 0\./), sec1 = secStart(/^## 1\./), sec2 = secStart(/^## 2\./), sec3 = secStart(/^## 3\./);
+const sec1 = secStart(/^## 1\./), sec2 = secStart(/^## 2\./), sec3 = secStart(/^## 3\./);
 const body = (a, b) => L.slice(a + 1, b).join('\n').replace(/\n---\s*$/m, '').trim();
+// App là bộ luyện SQL chung: không lấy mục 0 của file nguồn (giới thiệu bài test của một công ty cụ thể),
+// không lấy Phần D (tự luận).
 const intro = {
-  known: html(body(sec0, sec1).replace(/\n---\s*$/, '')),
   sources: html(body(sec1, sec2).replace(/\n---\s*$/, '')),
-  plan: html(body(sec2, sec3).replace(/\n---\s*$/, ''))
+  plan: html(body(sec2, sec3).replace(/\n---\s*$/, '').replace(/Phần C \+ Phần D/g, 'Phần C'))
 };
 const secA = secStart(/^## Phần A/);
 const schemaMd = body(sec3, secA);
@@ -108,8 +111,8 @@ ${insertsSqlite}
 `;
 
 /* ---------- questions ---------- */
-const PART_NAMES = { A: 'Trắc nghiệm', B: 'Viết truy vấn', C: 'DDL · DML · T-SQL', D: 'Tự luận ngắn' };
-const parts = { A: { id: 'A', name: PART_NAMES.A, groups: [] }, B: { id: 'B', name: PART_NAMES.B, groups: [] }, C: { id: 'C', name: PART_NAMES.C, groups: [] }, D: { id: 'D', name: PART_NAMES.D, groups: [] } };
+const PART_NAMES = { A: 'Trắc nghiệm', B: 'Viết truy vấn', C: 'DDL · DML · T-SQL' };
+const parts = { A: { id: 'A', name: PART_NAMES.A, groups: [] }, B: { id: 'B', name: PART_NAMES.B, groups: [] }, C: { id: 'C', name: PART_NAMES.C, groups: [] } };
 const questions = [];
 let part = null, group = null, partNote = {};
 for (let i = 0; i < L.length; i++) {
@@ -119,8 +122,8 @@ for (let i = 0; i < L.length; i++) {
   if (/^## /.test(l)) { part = null; continue; }
   if (part && (m = /^### ([A-D]\.[IVX]+)\. (.+)$/.exec(l))) { group = m[1]; parts[part].groups.push({ id: m[1], name: m[2].trim() }); continue; }
   if (part === 'C' && /^> /.test(l) && !questions.some(q => q.part === 'C')) { partNote.C = html(l.replace(/^> /, '')); continue; }
-  if (!part || part === 'E') continue;
-  m = /^\*\*([A-C]\d+)\.\*\*\s*(.*)$/.exec(l) || /^\*\*(D\d+)\.\s+(.*?)\*\*\s*$/.exec(l);
+  if (!part || part === 'D' || part === 'E') continue;
+  m = /^\*\*([A-C]\d+)\.\*\*\s*(.*)$/.exec(l);
   if (!m) continue;
   const id = m[1];
   let j = i + 1; const qLines = [m[2]];
@@ -128,7 +131,8 @@ for (let i = 0; i < L.length; i++) {
   let k = j + 1; const aLines = [];
   while (k < L.length && !/^<\/details>/.test(L[k])) aLines.push(L[k++]);
   i = k;
-  const ans = aLines.join('\n').trim();
+  // Bỏ các chỗ trỏ sang câu tự luận, vì Phần D không có trong app.
+  const ans = aLines.join('\n').trim().replace(/\s*\((?:Xem câu|Bảng đầy đủ ở câu) D\d+\.\)/g, '');
   const q = { id, part, group: group || part, answer: html(ans) };
   if (part === 'A') {
     const opts = [], stem = [];
@@ -149,7 +153,6 @@ for (let i = 0; i < L.length; i++) {
     q.stem = html(qLines.join('\n').trim());
     q.text = plain(qLines.join(' '));
   }
-  if (part === 'D') q.title = m[2].replace(/\*+$/, '').trim();
   if (part === 'B' || part === 'C') q.sql = sqlBlocks(ans);
   questions.push(q);
 }
@@ -223,7 +226,7 @@ const data = {
   parts: Object.values(parts),
   questions, checklist
 };
-fs.writeFileSync(outPath, '/* Sinh tự động từ Bravo-SQL-Luyen-Thi.md — đừng sửa tay. */\nwindow.BRAVO_DATA = ' + JSON.stringify(data) + ';\n');
+fs.writeFileSync(outPath, '/* Sinh tự động từ file markdown nguồn bằng tools/build.cjs — đừng sửa tay. */\nwindow.SQL_DATA = ' + JSON.stringify(data) + ';\n');
 const count = p => questions.filter(q => q.part === p).length;
 console.log('questions', ['A', 'B', 'C', 'D'].map(p => p + '=' + count(p)).join(' '), 'checklist', checklist.length, 'tables', tables.map(t => t.name + '(' + t.cols.length + ')').join(' '));
 console.log('size', fs.statSync(outPath).size);
