@@ -200,13 +200,6 @@ for (const q of questions) {
     if (B_LOOSE[q.id]) q.loose = B_LOOSE[q.id];
     if (/sắp xếp|giảm dần|tăng dần/i.test(q.text) && !(q.id in B_ORDER)) warn.push(`${q.id}: đề có yêu cầu sắp xếp nhưng chưa cấu hình order`);
   }
-  if (q.part === 'B' || q.part === 'C') {
-    // Lược đồ dưới đề chỉ hiện các bảng mẫu mà đáp án dùng (theo thứ tự trong script tạo CSDL).
-    const used = new Set();
-    for (const sql of q.sql) for (const t of TSQL.tokenize(sql)) if (t.t === 'id' || t.t === 'qid') used.add(t.v.replace(/^\[|\]$/g, '').toLowerCase());
-    q.tables = tables.map(t => t.name).filter(n => used.has(n.toLowerCase()));
-    if (!q.tables.length) warn.push(`${q.id}: đáp án không dùng bảng mẫu nào`);
-  }
   if (q.part === 'C' && C_CHECK[q.id]) {
     const ck = Object.assign({}, C_CHECK[q.id]);
     if (ck.ref) { const st = stmtsOf(q.sql[0]); ck.ref = (ck.ref === 'all' ? st : ck.ref.map(i => st[i])).join(';\n') + ';'; }
