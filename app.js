@@ -229,7 +229,7 @@ function renderSql(q, exam) {
   if (q.check && q.check.note) h += `<p class="note">${q.check.note}</p>`;
   if (!g && !exam) h += `<p class="note">Câu này cần cú pháp chỉ có trên SQL Server (procedure, function, trigger, TRY…CATCH, ALTER COLUMN…) nên không chấm tự động được. Viết bài, bấm <b>Chạy thử</b> cho phần chạy được, rồi mở đáp án và tự đánh giá.</p>`;
   if (exam) h += `<p class="note exam">Đang thi thử: không chạy, không chấm, không xem đáp án, giống thi giấy. Bài làm tự lưu.</p>`;
-  h += schemaHtml();
+  h += schemaHtml(q);
   h += editorHtml('sql', val, exam ? '' : g ? 'Ctrl + Enter để chấm' : 'Ctrl + Enter để chạy thử');
   if (!exam) {
     h += `<div class="actions">${g ? '<button class="primary" data-act="grade" data-needs-engine>Chấm bài</button>' : ''}<button data-act="run" data-needs-engine>Chạy thử</button>` +
@@ -289,9 +289,11 @@ function decorateCode(root, q) {
   });
   onEngine();
 }
-/* Lược đồ CSDL luôn hiện dưới đề, như đề thi giấy; bấm tên bảng để xem dữ liệu. */
-function schemaHtml() {
-  const li = D.schema.tables.map(t => `<li><button class="tname" data-act="tbl" data-t="${t.name}" aria-expanded="false">${t.name}</button><span class="tcols">(${t.cols.map(c =>
+/* Lược đồ CSDL luôn hiện dưới đề, như đề thi giấy; bấm tên bảng để xem dữ liệu.
+   Trong một câu hỏi chỉ hiện các bảng câu đó dùng (q.tables); Bàn thử hiện đủ cả CSDL. */
+function schemaHtml(q) {
+  const only = q && q.tables && q.tables.length ? new Set(q.tables) : null;
+  const li = D.schema.tables.filter(t => !only || only.has(t.name)).map(t => `<li><button class="tname" data-act="tbl" data-t="${t.name}" aria-expanded="false">${t.name}</button><span class="tcols">(${t.cols.map(c =>
     (c.pk ? `<u>${c.name}</u>` : c.name) + (c.fk ? `<i> → ${c.fk}</i>` : '')).join(', ')})</span></li>`).join('');
   const c = !!S.schemaCollapsed;
   return `<section class="schema${c ? ' collapsed' : ''}" aria-label="Lược đồ CSDL mẫu"><div class="schemahead"><b>CSDL dùng cho đề</b><span class="hint">Gạch chân: khóa chính · →: khóa ngoại · bấm tên bảng để xem dữ liệu</span>` +
