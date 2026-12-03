@@ -344,6 +344,7 @@ function checkUnsupported(V) {
   if (['GRANT', 'REVOKE', 'DENY', 'BACKUP', 'RESTORE'].includes(f)) return 'Lệnh ' + f + '.' + UNSUP_TAIL;
   if (f === 'CREATE' && ['DATABASE', 'LOGIN', 'USER', 'SCHEMA', 'TYPE', 'SEQUENCE'].includes(U[1])) return 'Lệnh CREATE ' + U[1] + '.' + UNSUP_TAIL;
   if (has('XML') && has('FOR')) return 'FOR XML.' + UNSUP_TAIL;
+  if (has('ROLLUP') || has('CUBE') || (has('GROUPING') && has('SETS'))) return 'GROUP BY ROLLUP / CUBE / GROUPING SETS.' + UNSUP_TAIL;
   return null;
 }
 
@@ -351,6 +352,7 @@ function checkUnsupported(V) {
 const CHAR_TYPES = new Set('CHAR VARCHAR NCHAR NVARCHAR TEXT NTEXT SYSNAME'.split(' '));
 const TEXT_FN = new Set('LEFT RIGHT SUBSTRING UPPER LOWER LTRIM RTRIM TRIM REPLACE CONCAT CONCAT_WS FORMAT STR REPLICATE SPACE REVERSE STUFF CHAR NCHAR DATENAME STRING_AGG QUOTENAME'.split(' '));
 const HINTS = new Set('NOLOCK UPDLOCK HOLDLOCK ROWLOCK PAGLOCK TABLOCK TABLOCKX READPAST XLOCK NOWAIT READCOMMITTED READUNCOMMITTED SERIALIZABLE REPEATABLEREAD INDEX FORCESEEK SNAPSHOT'.split(' '));
+const IDX_OPTS = new Set('FILLFACTOR PAD_INDEX STATISTICS_NORECOMPUTE IGNORE_DUP_KEY ALLOW_ROW_LOCKS ALLOW_PAGE_LOCKS ONLINE SORT_IN_TEMPDB DROP_EXISTING DATA_COMPRESSION OPTIMIZE_FOR_SEQUENTIAL_KEY MAXDOP RESUMABLE'.split(' '));
 const NOWFN = new Set('GETDATE SYSDATETIME GETUTCDATE SYSUTCDATETIME CURRENT_TIMESTAMP'.split(' '));
 const DATEFN = new Set('DATEDIFF DATEDIFF_BIG DATEADD DATEPART DATENAME DATETRUNC'.split(' '));
 const RENAME = {
@@ -397,9 +399,12 @@ function passConcat(s) {
   return applyEdits(V, E);
 }
 function normDateLit(t) {
-  const pre = t.n ? 'N' : '', inner = t.v.slice(t.n ? 2 : 1, -1);
+  const pre = t.n ? 'N' : '';
+  // '2026-04-02 00:00:00' và '2026-04-02' là cùng một thời điểm; cột DATE lưu dạng 'YYYY-MM-DD' nên bỏ phần giờ 0:00.
+  const inner = t.v.slice(t.n ? 2 : 1, -1).replace(/^(\d{4}-?\d{2}-?\d{2})[ T]0?0:00(?::00(?:\.0+)?)?$/, '$1');
   let m = /^(\d{4})(\d{2})(\d{2})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?$/.exec(inner);
   if (m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) return `${pre}'${m[1]}-${m[2]}-${m[3]}${m[4] ? ' ' + m[4] : ''}'`;
+  if (inner !== t.v.slice(t.n ? 2 : 1, -1)) return `${pre}'${inner}'`;
   m = /^(\d{4})[/.](\d{1,2})[/.](\d{1,2})$/.exec(inner);
   if (m) return `${pre}'${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}'`;
   return null;
@@ -434,6 +439,11 @@ function passSimple(s) {
       }
     }
     if (kw(t, 'INCLUDE') && nx && nx.v === '(' && f === 'CREATE') { const c = closeOf(V, k + 1); E.push({ a: k, b: c + 1, text: '' }); k = c; continue; }
+    // Kiểu script SSMS sinh ra: WITH (FILLFACTOR = 90, PAD_INDEX = OFF…) và ON [PRIMARY] (filegroup)
+    if (kw(t, 'WITH') && nx && nx.v === '(' && st[k + 2] && st[k + 2].t === 'id' && IDX_OPTS.has(st[k + 2].u) && (f === 'CREATE' || f === 'ALTER')) { const c = closeOf(V, k + 1); E.push({ a: k, b: c + 1, text: '' }); k = c; continue; }
+    if ((kw(t, 'ON') || kw(t, 'TEXTIMAGE_ON')) && (f === 'CREATE' || f === 'ALTER') && nx && ((nx.t === 'qid' && /^\[PRIMARY\]$/i.test(nx.v)) || (kw(nx, 'PRIMARY') && !kw(st[k + 2], 'KEY')))) { E.push({ a: k, b: k + 2, text: '' }); k++; continue; }
+    // Khóa ngoại khai báo ngay trên cột: [CONSTRAINT FK_x] FOREIGN KEY REFERENCES Bang(Cot) → SQLite chỉ nhận REFERENCES
+    if (kw(t, 'FOREIGN') && kw(nx, 'KEY') && kw(st[k + 2], 'REFERENCES')) { E.push({ a: k, b: k + 2, text: '' }); k++; continue; }
     if (t.t === 'id' && nx && nx.v === '(') {
       if (DATEFN.has(t.u) && st[k + 2] && st[k + 2].t === 'id' && st[k + 3] && st[k + 3].v === ',') {
         if (RENAME[t.u]) E.push({ a: k, b: k + 1, text: RENAME[t.u] });
@@ -574,7 +584,14 @@ function passTop(s) {
     let j = k + 1, n;
     if (st[j] && st[j].v === '(') { const c = closeOf(V, j); n = rng(V, j + 1, c).trim(); j = c + 1; } else { n = st[j] ? st[j].v : ''; j++; }
     if (!/^\d+$/.test(n)) throw new Error('Bộ chạy thử chỉ hỗ trợ TOP với số cố định (TOP 5 hoặc TOP (5)).');
-    if (kw(st[j], 'PERCENT')) throw new Error('TOP … PERCENT chưa được bộ chạy thử hỗ trợ.');
+    if (kw(st[j], 'PERCENT')) {                    // SQL Server làm tròn lên: TOP 50 PERCENT của 5 dòng = 3 dòng
+      j++;
+      if (kw(st[j], 'WITH') && kw(st[j + 1], 'TIES')) throw new Error('TOP … PERCENT WITH TIES chưa được bộ chạy thử hỗ trợ.');
+      const sp = findScopes(V).find(x => x.k === sel);
+      const body = rng(V, sel, k) + ' ' + rng(V, j, sp.cl.ORDER != null ? sp.cl.ORDER : sp.e);
+      s = applyEdits(V, [{ a: k, b: j, text: '' }, { a: sp.e, b: sp.e, text: ` LIMIT (SELECT (COUNT(*) * ${n} + 99) / 100 FROM (${body})) ` }]);
+      continue;
+    }
     let ties = false;
     if (kw(st[j], 'WITH') && kw(st[j + 1], 'TIES')) { ties = true; j += 2; }
     const sc = findScopes(V).find(x => x.k === sel);
@@ -671,6 +688,194 @@ function passViews(s) {
   return [s];
 }
 
+/* ---- Các bước mô phỏng collation của SQL Server (CI_AS, bỏ qua dấu cách cuối, thứ tự chữ Việt) ---- */
+const ARITH = new Set(['+', '-', '*', '/', '%', '||', '&', '|', '^']);
+const KW_BEFORE_PAREN = new Set('AND OR NOT WHERE ON WHEN THEN ELSE HAVING SELECT IN EXISTS BY AS IS RETURN ALL ANY SOME SET VALUES'.split(' '));
+const CMP = new Set(['=', '<>', '!=', '<', '>', '<=', '>=', '!<', '!>']);
+/* Vế trái của toán tử ở vị trí k: tên cột (có thể a.b), hằng, lời gọi hàm, (…). Trả về chỉ số bắt đầu, -1 nếu là biểu thức phức tạp. */
+function operandLeft(V, k) {
+  const st = V.st, t = st[k - 1]; if (!t) return -1;
+  let a;
+  if (t.t === 'str' || t.t === 'num') a = k - 1;
+  else if (isName(t)) { a = k - 1; while (a >= 2 && st[a - 1].v === '.' && isName(st[a - 2])) a -= 2; }
+  else if (t.t === 'op' && t.v === ')') {
+    const o = openOf(V, k - 1); if (o < 0) return -1;
+    a = o;
+    if (o > 0 && st[o - 1].t === 'id' && !KW_BEFORE_PAREN.has(st[o - 1].u)) { a = o - 1; while (a >= 2 && st[a - 1].v === '.' && isName(st[a - 2])) a -= 2; }
+  } else return -1;
+  const p = st[a - 1];
+  if (p && p.t === 'op' && (ARITH.has(p.v) || CMP.has(p.v))) return -1;
+  return a;
+}
+/* Vế phải bắt đầu ở k + 1. Trả về chỉ số ngay sau vế phải, -1 nếu là biểu thức phức tạp. */
+function operandRight(V, k) {
+  const st = V.st, t = st[k + 1]; if (!t) return -1;
+  let e;
+  if (t.t === 'str' || t.t === 'num') e = k + 2;
+  else if (isName(t)) {
+    e = k + 2; while (st[e] && st[e].v === '.' && isName(st[e + 1])) e += 2;
+    if (st[e] && st[e].v === '(') { const c = closeOf(V, e); if (c < 0) return -1; e = c + 1; }
+  } else if (t.t === 'op' && t.v === '(') { const c = closeOf(V, k + 1); if (c < 0) return -1; e = c + 1; }
+  else return -1;
+  const n = st[e];
+  if (n && n.t === 'op' && (ARITH.has(n.v) || n.v === '.')) return -1;
+  if (n && kw(n, 'COLLATE')) return -1;
+  return e;
+}
+const strInner = t => t.v.slice(t.n ? 2 : 1, -1);
+const needsCI = t => !!t && t.t === 'str' && (/\p{L}/u.test(strInner(t)) || / $/.test(strInner(t)));
+
+/* SELECT TongTien = SUM(…)  →  SELECT SUM(…) AS TongTien (cách đặt alias riêng của T-SQL). */
+function passAliasEq(s) {
+  if (s.indexOf('=') < 0) return s;
+  const V = view(s), E = [];
+  for (const sc of findScopes(V))
+    for (const it of selectItems(V, sc.ls, sc.le, sc.d))
+      if (it.alias && it.ea === it.a + 2 && V.st[it.a].t !== 'var') E.push({ a: it.a, b: it.b, text: `${it.text.trim()} AS ${V.st[it.a].v}` });
+  return E.length ? applyEdits(V, E) : s;
+}
+
+/* x > ALL (SELECT …), x = ANY (…), x < SOME (…): SQLite không có, viết lại bằng (NOT) EXISTS. */
+function nameFirstColumn(sub) {
+  const V = view(sub), sc = findScopes(V).find(x => x.d === 0);
+  if (!sc) return null;
+  const items = selectItems(V, sc.ls, sc.le, 0);
+  if (items.length !== 1 || items[0].star) return null;
+  return applyEdits(V, [{ a: items[0].a, b: items[0].b, text: `${items[0].text.trim()} AS __c` }]);
+}
+function passQuantified(s) {
+  if (!/\b(ALL|ANY|SOME)\s*\(/i.test(s)) return s;
+  for (let guard = 0; guard < 20; guard++) {
+    const V = view(s), st = V.st; let hit = false;
+    for (let k = 2; k < st.length; k++) {
+      const q = st[k], op = st[k - 1];
+      if (!(q.t === 'id' && /^(ALL|ANY|SOME)$/.test(q.u) && st[k + 1] && st[k + 1].v === '(' && kw(st[k + 2], 'SELECT'))) continue;
+      if (!(op.t === 'op' && CMP.has(op.v))) continue;
+      const a = operandLeft(V, k - 1), c = closeOf(V, k + 1);
+      if (a < 0 || c < 0) throw new Error(`So sánh ${q.u} (…): bộ chạy thử chỉ hiểu vế trái đơn giản (một cột, một hằng hoặc một lời gọi hàm).`);
+      const named = nameFirstColumn(rng(V, k + 2, c));
+      if (!named) throw new Error(`Subquery sau ${q.u} phải trả về đúng 1 cột.`);
+      const L = rng(V, a, k - 1), o = op.v === '!<' ? '>=' : op.v === '!>' ? '<=' : op.v;
+      const rep = q.u === 'ALL'
+        ? `NOT EXISTS (SELECT 1 FROM (${named}) AS __q WHERE ((${L}) ${o} __q.__c) IS NOT 1)`
+        : `EXISTS (SELECT 1 FROM (${named}) AS __q WHERE (${L}) ${o} __q.__c)`;
+      s = applyEdits(V, [{ a, b: c + 1, text: rep }]); hit = true; break;
+    }
+    if (!hit) return s;
+  }
+  return s;
+}
+
+/* So sánh với chuỗi: SQL Server (collation CI) không phân biệt hoa/thường, kể cả chữ có dấu (Đ/đ, Ộ/ộ),
+   và bỏ qua dấu cách ở cuối. SQLite NOCASE chỉ gộp A–Z. Bọc hai vế bằng __CI(…) để so sánh giống SQL Server. */
+function passCI(s) {
+  if (!/'/.test(s)) return s;
+  const V = view(s), st = V.st, E = [];
+  if (!st.length) return s;
+  const f = st[0].u;
+  if ((f === 'CREATE' && st[1] && /^(TABLE|INDEX|UNIQUE|CLUSTERED|NONCLUSTERED)$/.test(st[1].u)) || (f === 'ALTER' && kw(st[1], 'TABLE'))) return s;
+  const assign = new Set();                       // dấu = của phép gán trong UPDATE … SET
+  if (f === 'UPDATE') {
+    const setK = st.findIndex((t, k) => V.dep[k] === 0 && kw(t, 'SET'));
+    if (setK > 0) {
+      let end = st.length;
+      for (let k = setK + 1; k < st.length; k++) if (V.dep[k] === 0 && st[k].t === 'id' && /^(FROM|WHERE|OUTPUT)$/.test(st[k].u)) { end = k; break; }
+      for (const [x] of splitList(V, setK + 1, end, 0)) {
+        let j = x; while (st[j + 1] && st[j + 1].v === '.' && isName(st[j + 2])) j += 2;
+        if (st[j + 1] && st[j + 1].v === '=') assign.add(j + 1);
+      }
+    }
+  }
+  const wrap = (a, b) => { E.push({ a, b: a, text: '__CI(' }); E.push({ a: b, b, text: ')' }); };
+  for (let k = 1; k < st.length; k++) {
+    const t = st[k];
+    if (t.t === 'op' && (t.v === '=' || t.v === '<>' || t.v === '!=') && !assign.has(k)) {
+      const L = st[k - 1], R = st[k + 1];
+      if (R && R.t === 'str' && needsCI(R) && !(st[k + 2] && st[k + 2].t === 'op' && (ARITH.has(st[k + 2].v) || st[k + 2].v === '.'))) {
+        const a = operandLeft(V, k); if (a >= 0) { wrap(a, k); wrap(k + 1, k + 2); }
+      } else if (L && L.t === 'str' && needsCI(L) && !(st[k - 2] && st[k - 2].t === 'op' && ARITH.has(st[k - 2].v))) {
+        const e = operandRight(V, k); if (e >= 0) { wrap(k - 1, k); wrap(k + 1, e); }
+      }
+      continue;
+    }
+    if (kw(t, 'IN') && st[k + 1] && st[k + 1].v === '(' && !kw(st[k + 2], 'SELECT') && !kw(st[k + 2], 'WITH')) {
+      const c = closeOf(V, k + 1); if (c < 0) continue;
+      const items = splitList(V, k + 2, c, V.dep[k + 2]);
+      if (!items.length || !items.every(([x, y]) => y === x + 1 && st[x].t === 'str') || !items.some(([x]) => needsCI(st[x]))) continue;
+      const opK = kw(st[k - 1], 'NOT') ? k - 1 : k, a = operandLeft(V, opK);
+      if (a < 0) continue;
+      wrap(a, opK); items.forEach(([x, y]) => wrap(x, y));
+      continue;
+    }
+    if (kw(t, 'CASE') && st[k + 1] && !kw(st[k + 1], 'WHEN')) {      // CASE x WHEN N'…' THEN …
+      const d = V.dep[k], whens = []; let nest = 0, endK = -1;
+      for (let j = k + 1; j < st.length; j++) {
+        if (V.dep[j] !== d) continue;
+        if (kw(st[j], 'CASE')) nest++;
+        else if (kw(st[j], 'END')) { if (nest === 0) { endK = j; break; } nest--; }
+        else if (kw(st[j], 'WHEN') && nest === 0) whens.push(j);
+      }
+      if (endK < 0 || !whens.length) continue;
+      const vals = whens.map(w => [w + 1, kw(st[w + 2], 'THEN') ? w + 2 : -1]);
+      if (vals.some(([, y]) => y < 0) || !vals.every(([x]) => st[x].t === 'str') || !vals.some(([x]) => needsCI(st[x]))) continue;
+      wrap(k + 1, whens[0]); vals.forEach(([x, y]) => wrap(x, y));
+    }
+  }
+  return E.length ? applyEdits(V, E) : s;
+}
+
+/* ORDER BY / MIN / MAX trên cột chữ: SQL Server xếp theo bảng chữ cái tiếng Việt (Đ sau D, Ê sau E…),
+   SQLite xếp theo mã Unicode (Đ nằm cuối). Dùng khóa sắp xếp __VKEY và hàm gộp __VMIN/__VMAX. */
+function isTextExpr(V, a, b) {
+  const st = V.st, n = b - a;
+  if (n === 1 && isName(st[a])) return TEXT_COLS.has(unq(st[a].v).toLowerCase());
+  if (n === 3 && isName(st[a]) && st[a + 1].v === '.' && isName(st[a + 2])) return TEXT_COLS.has(unq(st[a + 2].v).toLowerCase());
+  if (st[a].t === 'id' && st[a + 1] && st[a + 1].v === '(' && closeOf(V, a + 1) === b - 1) return isTextCall(V, a, a + 1, b - 1);
+  return false;
+}
+function isCompound(V, sc) {
+  for (let j = sc.k - 1; j >= 0 && V.dep[j] >= sc.d; j--) if (V.dep[j] === sc.d && V.st[j].t === 'id' && /^(UNION|INTERSECT|EXCEPT)$/.test(V.st[j].u)) return true;
+  return false;
+}
+function passVietSort(s) {
+  if (!/\bORDER\s+BY\b|\b(MIN|MAX)\s*\(/i.test(s)) return s;
+  const V = view(s), st = V.st, E = [];
+  const sortItems = (a, b, d, items) => {
+    for (const [x, y] of splitList(V, a, b, d)) {
+      let ye = y; if (kw(st[ye - 1], 'ASC') || kw(st[ye - 1], 'DESC')) ye--;
+      if (ye <= x) continue;
+      if (ye === x + 1 && st[x].t === 'num' && items) {
+        const it = items[+st[x].v - 1];
+        if (it && !it.star && isTextExpr(V, it.ea, it.eb)) E.push({ a: x, b: ye, text: `__VKEY(${it.text.trim()})` });
+        continue;
+      }
+      let text = false;
+      if (ye === x + 1 && isName(st[x]) && items) {
+        const it = items.find(i => i.alias && i.alias.toLowerCase() === unq(st[x].v).toLowerCase());
+        if (it) text = isTextExpr(V, it.ea, it.eb);
+        else text = isTextExpr(V, x, ye);
+      } else text = isTextExpr(V, x, ye);
+      if (text) { E.push({ a: x, b: x, text: '__VKEY(' }); E.push({ a: ye, b: ye, text: ')' }); }
+    }
+  };
+  for (const sc of findScopes(V)) {
+    if (sc.cl.ORDER == null || isCompound(V, sc)) continue;
+    const items = selectItems(V, sc.ls, sc.le, sc.d);
+    sortItems(sc.cl.ORDER + 2, nextClause(sc, sc.cl.ORDER), sc.d, items);
+  }
+  for (let k = 0; k < st.length; k++) {
+    if (kw(st[k], 'OVER') && st[k + 1] && st[k + 1].v === '(') {
+      const c = closeOf(V, k + 1), d = V.dep[k + 1] + 1;
+      for (let j = k + 2; j < c; j++) if (V.dep[j] === d && kw(st[j], 'ORDER') && kw(st[j + 1], 'BY')) { sortItems(j + 2, c, d, null); break; }
+    }
+    if ((kw(st[k], 'MIN') || kw(st[k], 'MAX')) && st[k + 1] && st[k + 1].v === '(') {
+      const c = closeOf(V, k + 1);
+      if (c > k + 2 && !kw(st[c + 1], 'OVER') && isTextExpr(V, k + 2, c)) E.push({ a: k, b: k + 1, text: '__V' + st[k].u });
+    }
+  }
+  return E.length ? applyEdits(V, E) : s;
+}
+
 /* translate: một câu T-SQL → { sqls: [câu SQLite], warnings } | { skip } | { unsupported } */
 function translate(stmtText) {
   let s = stripComments(stmtText).trim();
@@ -680,6 +885,10 @@ function translate(stmtText) {
   const uns = checkUnsupported(V0); if (uns) return { unsupported: uns, warnings: [] };
   const warnings = analyze(V0);
   try {
+    s = passAliasEq(s);
+    s = passQuantified(s);
+    s = passCI(s);
+    s = passVietSort(s);
     s = passConcat(s);
     s = passSimple(s);
     s = passAvg(s);
@@ -852,7 +1061,30 @@ function roundHalfAway(x, n) {
   const f = Math.pow(10, -n); return Math.sign(x) * Math.round(Math.abs(x) / f) * f;
 }
 function truncTo(x, n) { const f = Math.pow(10, n); return Math.trunc(x * f) / f; }
+/* Khóa sắp xếp theo bảng chữ cái tiếng Việt, không phân biệt hoa/thường; dấu thanh chỉ phân định khi phần chữ bằng nhau. */
+const VI_RANK = new Map([...'aăâbcdđeêfghijklmnoôơpqrstuưvwxyz'].map((c, i) => [c, i]));
+const VI_TONE = { '̀': 1, '̉': 2, '̃': 3, '́': 4, '̣': 5 };
+const VI_SHAPE = { '̆': { a: 'ă' }, '̂': { a: 'â', e: 'ê', o: 'ô' }, '̛': { o: 'ơ', u: 'ư' } };
+function vkey(v) {
+  if (v == null || typeof v !== 'string') return v;
+  const s = v.normalize('NFD').toLowerCase().replace(/ +$/, '');
+  let prim = '', sec = '';
+  for (let i = 0; i < s.length; i++) {
+    let c = s[i], tone = 0;
+    while (i + 1 < s.length && /[̀-ͯ]/.test(s[i + 1])) {
+      const m = s[++i];
+      if (VI_TONE[m]) tone = VI_TONE[m]; else if (VI_SHAPE[m] && VI_SHAPE[m][c]) c = VI_SHAPE[m][c];
+    }
+    const r = VI_RANK.get(c), code = c.charCodeAt(0);
+    prim += r != null ? String.fromCharCode(0x100 + r) : code < 0x80 ? c : 'ƀ' + c;
+    sec += String.fromCharCode(0x30 + tone);
+  }
+  return prim + '\u0001' + sec;
+}
+const ciKey = v => typeof v === 'string' ? v.normalize('NFC').toLowerCase().replace(/ +$/, '') : v;
 const FN = {
+  __CI: (v) => v == null ? null : ciKey(v),
+  __VKEY: (v) => v == null ? null : vkey(v),
   GETDATE: () => { const n = new Date(); return fmtDT({ y: n.getFullYear(), mo: n.getMonth() + 1, d: n.getDate(), h: n.getHours(), mi: n.getMinutes(), s: n.getSeconds(), ms: 0 }, true); },
   YEAR: (d) => { const o = pDT(d); return o ? o.y : null; },
   MONTH: (d) => { const o = pDT(d); return o ? o.mo : null; },
@@ -941,6 +1173,17 @@ function prepareDb(db) {
     step: (st, v, t) => { if (v != null) { st.s += Number(v); st.n++; if (t !== 'integer') st.int = false; } return st; },
     finalize: st => st.n ? (st.int ? Math.trunc(st.s / st.n) : st.s / st.n) : null
   });
+  for (const [name, sign] of [['__VMIN', -1], ['__VMAX', 1]]) db.create_aggregate(name, {
+    init: () => ({ v: null }),
+    step: (st, v) => {
+      if (v == null) return st;
+      if (st.v == null) { st.v = v; return st; }
+      const a = vkey(String(v)), b = vkey(String(st.v));
+      if (sign < 0 ? a < b : a > b) st.v = v;
+      return st;
+    },
+    finalize: st => st.v
+  });
   db.exec('PRAGMA foreign_keys = ON;');
   return db;
 }
@@ -968,6 +1211,24 @@ const HINTS_ERR = [
   [/cannot modify (.+) because it is a view/, m => `${m[1]} là view, không sửa trực tiếp được trong bộ chạy thử.`]
 ];
 function hintFor(msg) { for (const [re, f] of HINTS_ERR) { const m = re.exec(msg); if (m) return f(m); } return null; }
+/* Làm sạch bài gõ trước khi chạy:
+   - bộ gõ đặt "Unicode tổ hợp" sinh chữ có dấu dạng NFD, dữ liệu mẫu là NFC → 'Hà Nội' không khớp;
+   - copy từ web/Word mang theo dấu cách không ngắt (NBSP), ký tự vô hình, nháy cong ‘ ’ “ ”. */
+function cleanInput(text) {
+  let s = String(text).normalize('NFC')
+    .replace(/[   -   　]/g, ' ')
+    .replace(/[​-‍⁠﻿]/g, '');
+  if (/[‘’“”]/.test(s))
+    s = tokenize(s).map(t => t.t === 'op' && /[‘’]/.test(t.v) ? "'" : t.t === 'op' && /[“”]/.test(t.v) ? '"' : t.v).join('');
+  return s;
+}
+/* Gõ lệnh SQL khi bộ gõ tiếng Việt đang bật: DESC → DÉC, ASC → ÁC, WHERE → ƯHERE… */
+function imeHint(stmtText, msg) {
+  if (!/syntax error|no such (column|function|table)|unrecognized token/.test(msg)) return null;
+  const bad = tokenize(stmtText).filter(t => t.t === 'id' && /[^\x00-\x7F]/.test(t.v)).map(t => t.v);
+  if (!bad.length) return null;
+  return `Từ "${bad[0]}" có dấu tiếng Việt: có thể bộ gõ (Unikey/EVKey…) đang bật khi gõ lệnh SQL. Tắt bộ gõ rồi gõ lại.`;
+}
 function isDml(sql) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql); }
 /* Cột là biểu thức chưa đặt alias: SQL Server (SSMS) hiện "(No column name)". */
 function colLabel(c) { return (/[()*+\-/,'|<>=]/.test(c) || /^__/.test(c) || /^\d+(\.\d+)?$/.test(c)) ? '(No column name)' : c; }
@@ -976,6 +1237,7 @@ function runScript(db, text, opts) {
   opts = opts || {};
   const maxRows = opts.maxRows || 2000;
   const out = { items: [], warnings: [], error: null };
+  text = cleanInput(text);
   for (const stmt of splitStatements(text)) {
     const tr = translate(stmt.text);
     if (tr.empty) continue;
@@ -999,7 +1261,8 @@ function runScript(db, text, opts) {
         }
       } catch (e) {
         const msg = String(e && e.message || e);
-        out.error = { message: msg, hint: hintFor(msg), src: stmt.text, line: stmt.line, sqlite: sql };
+        const ime = imeHint(stmt.text, msg), base = hintFor(msg);
+        out.error = { message: msg, hint: ime ? (base ? base + ' ' : '') + ime : base, src: stmt.text, line: stmt.line, sqlite: sql };
         out.items.push(Object.assign({ kind: 'error' }, out.error));
         failed = true;
       } finally { if (st) st.free(); }
@@ -1080,7 +1343,8 @@ function compareSet(ref, usr, opts) {
         const vals = usr.rows.map(r => r[m[1]]);
         for (let i = 1; i < vals.length && ok; i++) {
           const a = vals[i - 1], b = vals[i];
-          const c = (typeof a === 'number' && typeof b === 'number') ? a - b : String(a).localeCompare(String(b));
+          const ka = vkey(String(a)), kb = vkey(String(b));
+          const c = (typeof a === 'number' && typeof b === 'number') ? a - b : ka < kb ? -1 : ka > kb ? 1 : 0;
           if (opts.order.desc ? c < 0 : c > 0) ok = false;
         }
       }
