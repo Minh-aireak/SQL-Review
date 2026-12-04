@@ -1440,10 +1440,12 @@ function createEngine(SQL, setupSql) {
           if (p.expect === 'error') { ok = false; note = 'Lệnh lẽ ra phải bị ràng buộc chặn lại nhưng vẫn chạy được.'; }
           else if (p.expect === 'ok') ok = true;
           else if (p.expect && p.expect.value !== undefined) { ok = !!row && canon(row[0]) === canon(p.expect.value); if (!ok) note = 'Nhận được ' + (row ? row[0] : 'không có dòng nào') + '.'; }
-          else if (p.expect && p.expect.min !== undefined) { ok = !!row && Number(row[0]) >= p.expect.min; if (!ok) note = 'Chỉ có ' + (row ? row[0] : 0) + '.'; }
+          else if (p.expect && p.expect.min !== undefined) { ok = !!row && Number(row[0]) >= p.expect.min; if (!ok) note = 'Chỉ có ' + (row && row[0] != null ? row[0] : 0) + '.'; }
         } catch (e) {
-          ok = p.expect === 'error';
-          if (!ok) note = hintFor(String(e.message)) || String(e.message);
+          const msg = String(e.message);
+          // Lệnh thử bị lỗi vì chưa có bảng thì không phải ràng buộc đã chặn: tính là sai.
+          ok = p.expect === 'error' && !/no such table/i.test(msg);
+          if (!ok) note = hintFor(msg) || msg;
         }
         return { label: p.label, status: ok ? 'ok' : 'wrong', notes: note ? [note] : [] };
       });
