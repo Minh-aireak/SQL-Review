@@ -159,8 +159,8 @@ for (let i = 0; i < L.length; i++) {
 
 /* ---------- grading configuration ---------- */
 const B_REF = { B31: [[0, '(a)'], [2, '(b)']], B32: [[1]], B37: [[0, '(a)'], [2, '(b)']] };
-const B_ORDER = { B1: { col: 2, desc: true }, B5: { col: 2, desc: false }, B7: 'exact', B18: { col: 1, desc: true }, B21: { col: 3, desc: true }, B36: null };
-const B_LOOSE = { B36: [3] };
+const B_ORDER = { B1: { col: 2, desc: true }, B5: { col: 2, desc: false }, B7: 'exact', B18: { col: 1, desc: true }, B21: { col: 3, desc: true }, B36: { col: 2, desc: true } };
+const B_LOOSE = {};
 const stmtsOf = sql => TSQL.splitStatements(sql).map(s => s.text);
 const C1_PROBES = [
   ['Bảng HoaDon có đủ cột SoHD, NgayHD, MaKH, MaNV', 'SELECT SoHD, NgayHD, MaKH, MaNV FROM HoaDon', 'ok'],
