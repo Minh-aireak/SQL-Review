@@ -83,12 +83,14 @@ button[aria-pressed="true"]{border-color:var(--sky);background:var(--panel2);col
 .cell.seen{border-style:dashed}
 .cell.flag::after{content:"";position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:#fff;box-shadow:0 0 0 1.5px var(--bg)}
 .cell.cur{outline:2px solid #fff;outline-offset:2px}
+.cell[data-p]::before{content:attr(data-p);position:absolute;top:2px;left:2px;font-size:7px;line-height:1;pointer-events:none}
 .legend{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:13px;color:var(--ink3);margin-top:22px}
 .legend i{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid var(--line2);vertical-align:-2px;margin-right:4px}
 .legend .s-ok{background:var(--mint);border-color:var(--mint)}
 .legend .s-partial{background:var(--amber);border-color:var(--amber)}
 .legend .s-wrong{background:var(--pink);border-color:var(--pink)}
 .legend .seen{border-style:dashed}
+.legend-prio{margin-top:6px}
 .examhead{display:grid;gap:6px;padding:12px;border:1px solid var(--sky);border-radius:10px;background:var(--panel)}
 .examhead span{font-size:13px;color:var(--ink3)}
 
@@ -97,6 +99,7 @@ button[aria-pressed="true"]{border-color:var(--sky);background:var(--panel2);col
 .qtitle{display:flex;align-items:baseline;gap:12px}
 .qid{font-size:40px;font-weight:300;letter-spacing:-.02em;line-height:1}
 .qgroup{color:var(--ink3);font-size:14px}
+.qprio{align-self:center;font-size:13px;padding:3px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);white-space:nowrap}
 .qnav{display:flex;flex-wrap:wrap;gap:6px}
 .stem{font-size:18px;line-height:1.55;color:#fff}
 .stem p{margin:0 0 10px}
@@ -273,6 +276,7 @@ pre{background:var(--code);border:1px solid var(--line);border-radius:8px;paddin
     <div id="sheetHead"></div>
     <div id="sheetBody"></div>
     <p class="legend"><span><i class="s-ok"></i>Đúng</span><span><i class="s-partial"></i>Gần đúng</span><span><i class="s-wrong"></i>Chưa đúng</span><span><i></i>Chưa làm</span><span><i class="seen"></i>Đã xem đáp án</span></p>
+    <p class="legend legend-prio"><span>🔴 Hay gặp</span><span>🟡 Khá hay gặp</span><span>⚪ Ít gặp</span><span>(khả năng gặp trong bài test, ước lượng)</span></p>
   </aside>
   <main class="work" id="work"></main>
 </div>

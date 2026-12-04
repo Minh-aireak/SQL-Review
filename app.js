@@ -11,6 +11,8 @@ const $$ = (s, el) => [...(el || document).querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fold = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
 const gradable = q => !!(q.ref || (q.check && (q.check.verify || q.check.probes)));
+// Khả năng gặp trong bài test SQL đầu vào (ước lượng), lấy từ nhãn 🔴/🟡/⚪ trong file nguồn.
+const PRIO = { 1: ['🔴', 'Hay gặp'], 2: ['🟡', 'Khá hay gặp'], 3: ['⚪', 'Ít gặp'] };
 const work = $('#work');
 
 /* ---------- lưu tiến độ trong trình duyệt ---------- */
@@ -138,8 +140,9 @@ function renderSheet() {
         if (S.seen[q.id] && !examActive()) c.push('seen');
         if (S.flag[q.id]) c.push('flag');
         if (cur === q.id) c.push('cur');
-        const tip = q.id + ' · ' + (q.title || q.text).slice(0, 80);
-        return `<a href="#${q.id}" class="${c.join(' ')}" title="${esc(tip)}" aria-label="${esc(tip)}"${cur === q.id ? ' aria-current="true"' : ''}>${q.id.slice(1)}</a>`;
+        const pr = PRIO[q.prio];
+        const tip = q.id + (pr ? ' · ' + pr[0] + ' ' + pr[1] : '') + ' · ' + (q.title || q.text).slice(0, 80);
+        return `<a href="#${q.id}" class="${c.join(' ')}" title="${esc(tip)}" aria-label="${esc(tip)}"${pr ? ` data-p="${pr[0]}"` : ''}${cur === q.id ? ' aria-current="true"' : ''}>${q.id.slice(1)}</a>`;
       }).join('') + '</div></section>';
   }
   $('#sheetBody').innerHTML = h || '<p class="muted">Không có câu nào khớp bộ lọc.</p>';
@@ -173,7 +176,8 @@ function qHead(q) {
   const ids = navIds(q.id), i = ids.indexOf(q.id);
   const prev = i > 0 ? ids[i - 1] : null, next = i >= 0 && i < ids.length - 1 ? ids[i + 1] : null;
   const grp = groupName.get(q.group) ? q.group + ' · ' + groupName.get(q.group) : D.parts.find(p => p.id === q.part).name;
-  return `<div class="qhead"><div class="qtitle"><span class="qid">${q.id}</span><span class="qgroup">${esc(grp)}</span></div>
+  const pr = PRIO[q.prio];
+  return `<div class="qhead"><div class="qtitle"><span class="qid">${q.id}</span>${pr ? `<span class="qprio p${q.prio}" title="Khả năng gặp trong bài test SQL đầu vào (ước lượng)">${pr[0]} ${pr[1]}</span>` : ''}<span class="qgroup">${esc(grp)}</span></div>
     <div class="qnav"><button class="ghost" data-act="flag" aria-pressed="${!!S.flag[q.id]}">${S.flag[q.id] ? '★ Đã đánh dấu' : '☆ Đánh dấu'}</button>${prev ? `<a class="btn ghost" href="#${prev}" title="Alt + ←">← ${prev}</a>` : ''}${next ? `<a class="btn ghost" href="#${next}" title="Alt + →">${next} →</a>` : ''}</div></div>`;
 }
 function editorHtml(id, value, hint, label) {
@@ -354,6 +358,7 @@ function renderGuide() {
     <li>Không chạy được trong trình duyệt: PIVOT, stored procedure, function, trigger, TRY…CATCH, biến <code>@</code>, <code>ALTER COLUMN</code>, <code>ADD CONSTRAINT</code>. Với các câu này, hãy so với đáp án, hoặc chạy trên SQL Server / <a href="https://dbfiddle.uk/" target="_blank" rel="noopener">dbfiddle.uk</a>.</li>
     <li>Phím tắt: <kbd>Ctrl</kbd> + <kbd>Enter</kbd> để chấm hoặc chạy; <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd> để sang câu trước / sau.</li>
     <li>Tiến độ và bài làm được lưu trong trình duyệt này.</li>
+    <li>Ký hiệu ở mỗi câu là ước lượng khả năng gặp trong bài test SQL đầu vào cho thực tập sinh: 🔴 hay gặp, 🟡 khá hay gặp, ⚪ ít gặp. Nên làm chắc các câu 🔴 trước.</li>
   </ul>
   <div class="actions"><button class="ghost" data-act="reset-progress">Xóa toàn bộ tiến độ</button></div></section>
   <section class="guide md"><h3>Lịch ôn 6 ngày</h3>${D.intro.plan}</section>

@@ -126,14 +126,17 @@ for (let i = 0; i < L.length; i++) {
   m = /^\*\*([A-C]\d+)\.\*\*\s*(.*)$/.exec(l);
   if (!m) continue;
   const id = m[1];
-  let j = i + 1; const qLines = [m[2]];
+  // Nhãn 🔴/🟡/⚪ ở đầu câu: khả năng gặp trong bài test (1 = hay gặp, 2 = khá hay gặp, 3 = ít gặp).
+  const pm = /^(🔴|🟡|⚪)️?\s*/u.exec(m[2]);
+  if (!pm) warn.push(`${id}: thiếu nhãn 🔴/🟡/⚪ ở đầu câu`);
+  let j = i + 1; const qLines = [pm ? m[2].slice(pm[0].length) : m[2]];
   while (j < L.length && !/^<details><summary>Đáp án<\/summary>/.test(L[j])) qLines.push(L[j++]);
   let k = j + 1; const aLines = [];
   while (k < L.length && !/^<\/details>/.test(L[k])) aLines.push(L[k++]);
   i = k;
   // Bỏ các chỗ trỏ sang câu tự luận, vì Phần D không có trong app.
   const ans = aLines.join('\n').trim().replace(/\s*\((?:Xem câu|Bảng đầy đủ ở câu) D\d+\.\)/g, '');
-  const q = { id, part, group: group || part, answer: html(ans) };
+  const q = { id, part, group: group || part, prio: pm ? { '🔴': 1, '🟡': 2, '⚪': 3 }[pm[1]] : 0, answer: html(ans) };
   if (part === 'A') {
     const opts = [], stem = [];
     for (const x of qLines) {
