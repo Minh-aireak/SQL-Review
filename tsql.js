@@ -646,8 +646,11 @@ function passUpdateDelete(s) {
     if (setK < 0) return s;
     const setEnd = fromK >= 0 ? fromK : whereK >= 0 ? whereK : st.length;
     const asg = splitList(V, setK + 1, setEnd, 0).map(([x, y]) => {
-      if (isName(st[x]) && st[x + 1] && st[x + 1].v === '.' && isName(st[x + 2])) return rng(V, x + 2, y);
-      return rng(V, x, y);
+      const c = isName(st[x]) && st[x + 1] && st[x + 1].v === '.' && isName(st[x + 2]) ? x + 2 : x;
+      // T-SQL cho viết gọn SET GiaBan *= 1.1 (cả += -= /= %=); SQLite không có nên đổi thành GiaBan = GiaBan * (1.1).
+      if (isName(st[c]) && st[c + 1] && /^[-+*\/%]$/.test(st[c + 1].v) && st[c + 2] && st[c + 2].v === '=')
+        return `${st[c].v} = ${st[c].v} ${st[c + 1].v} (${rng(V, c + 3, y)})`;
+      return rng(V, c, y);
     }).join(', ');
     const whereText = whereK >= 0 ? rng(V, whereK + 1, st.length) : null;
     if (fromK < 0) return `UPDATE ${rng(V, 1, setK)} SET ${asg}` + (whereText != null ? ` WHERE ${whereText}` : '');
@@ -1196,6 +1199,7 @@ const HINTS_ERR = [
   [/incomplete input/, () => 'Câu lệnh chưa viết xong (thiếu dấu ngoặc hoặc mệnh đề).'],
   [/misuse of aggregate/, () => 'Hàm gộp (COUNT/SUM/AVG…) đặt sai chỗ, ví dụ trong WHERE. Lọc theo kết quả gộp phải dùng HAVING.'],
   [/misuse of window function/, () => 'Hàm cửa sổ (… OVER) không được dùng trong WHERE/GROUP BY/HAVING. Đưa vào CTE rồi lọc ở câu ngoài.'],
+  [/Foreign key references invalid table '([^']+)'/, m => `Bảng ${m[1]} chưa được tạo (SQL Server báo lỗi 1767). Tạo bảng cha (bảng được tham chiếu) trước, rồi mới tạo bảng con có khóa ngoại trỏ tới nó.`],
   [/FOREIGN KEY constraint failed/, () => 'Vi phạm khóa ngoại (SQL Server báo lỗi 547). Xóa bảng con trước rồi mới xóa bảng cha; thêm bảng cha trước rồi mới thêm bảng con.'],
   [/UNIQUE constraint failed: (.+)/, m => `Trùng khóa chính / UNIQUE ở ${m[1]} (SQL Server báo lỗi 2627/2601).`],
   [/NOT NULL constraint failed: (.+)/, m => `Cột ${m[1]} không được để NULL (SQL Server báo lỗi 515).`],
@@ -1233,6 +1237,21 @@ function isDml(sql) { return /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql); 
 /* Cột là biểu thức chưa đặt alias: SQL Server (SSMS) hiện "(No column name)". */
 function colLabel(c) { return (/[()*+\-/,'|<>=]/.test(c) || /^__/.test(c) || /^\d+(\.\d+)?$/.test(c)) ? '(No column name)' : c; }
 
+/* SQL Server không cho khóa ngoại trỏ tới bảng chưa tạo (lỗi 1767), SQLite thì cho: tự kiểm tra để bắt lỗi tạo bảng con trước bảng cha. */
+function missingRefTable(db, sql) {
+  const m = /^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i.exec(sql); if (!m) return null;
+  const bare = v => unq(String(v).replace(/^.*\./, ''));
+  const self = bare(m[1]).toLowerCase();
+  for (const r of sql.matchAll(/\bREFERENCES\s+([^\s(]+)/gi)) {
+    const t = bare(r[1]);
+    if (t.toLowerCase() === self) continue;
+    const st = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND lower(name) = lower(?)");
+    st.bind([t]); const found = st.step(); st.free();
+    if (!found) return t;
+  }
+  return null;
+}
+
 function runScript(db, text, opts) {
   opts = opts || {};
   const maxRows = opts.maxRows || 2000;
@@ -1248,6 +1267,8 @@ function runScript(db, text, opts) {
     for (const sql of tr.sqls) {
       let st = null;
       try {
+        const miss = missingRefTable(db, sql);
+        if (miss) throw new Error(`Foreign key references invalid table '${miss}'.`);
         st = db.prepare(sql);
         const cols = st.getColumnNames();
         if (cols.length) {

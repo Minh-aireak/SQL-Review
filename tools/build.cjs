@@ -177,15 +177,22 @@ const C_CHECK = {
   C1: { env: 'DROP TABLE CTHD; DROP TABLE HoaDon;', probes: C1_PROBES,
         note: 'Viết đúng tên bảng <b>HoaDon</b> và <b>CTHD</b>. Trước khi chạy bài của bạn, bộ chấm xóa hai bảng mẫu này; sau đó thử chèn và xóa dữ liệu để kiểm tra từng ràng buộc.' },
   C3: { ref: [0], verify: [{ label: 'Giá bán sau khi cập nhật', sql: 'SELECT MaVT, GiaBan FROM VatTu ORDER BY MaVT' }] },
-  C4: { ref: [0], verify: [{ label: 'Loại khách hàng sau khi cập nhật', sql: 'SELECT MaKH, LoaiKH FROM KhachHang ORDER BY MaKH' }] },
+  // Dữ liệu mẫu không có khách "Thường" nào đủ 4 triệu ở năm khác, nên quên lọc năm 2026 vẫn ra đúng: thêm một hóa đơn năm 2025 cho KH04 để bắt lỗi đó.
+  C4: { env: "INSERT INTO HoaDon (SoHD, NgayHD, MaKH, MaNV) VALUES ('HD90', '2025-11-10', 'KH04', 'NV02'); INSERT INTO CTHD (SoHD, MaVT, SoLuong, DonGia) VALUES ('HD90', 'VT04', 2, 3500000);",
+        note: 'Để kiểm tra điều kiện năm, bộ chấm thêm hóa đơn <b>HD90</b> (ngày 10/11/2025, khách KH04, trị giá 7.000.000) trước khi chạy bài. Chỉ doanh số năm 2026 mới được tính, nên KH04 vẫn phải là "Thường".',
+        ref: [0], verify: [{ label: 'Loại khách hàng sau khi cập nhật', sql: 'SELECT MaKH, LoaiKH FROM KhachHang ORDER BY MaKH' }] },
   C5: { ref: 'all', verify: [
     { label: 'Bảng HoaDon còn lại', sql: 'SELECT SoHD FROM HoaDon ORDER BY SoHD' },
     { label: 'Bảng KhachHang còn lại', sql: 'SELECT MaKH FROM KhachHang ORDER BY MaKH' },
     { label: 'Bảng CTHD còn lại', sql: 'SELECT SoHD, MaVT FROM CTHD ORDER BY SoHD, MaVT' }] },
   C6: { ref: 'all', verify: [{ label: 'Bảng KhachHang_VIP', sql: 'SELECT MaKH, TenKH, DienThoai FROM KhachHang_VIP ORDER BY MaKH' }] },
   C7: { ref: [0], verify: [{ label: 'SELECT * FROM vw_DoanhSoKhachHang', sql: 'SELECT * FROM vw_DoanhSoKhachHang' }] },
-  C12: { probes: [{ label: 'Có index trên HoaDon với hai cột đầu là (MaKH, NgayHD)',
-    sql: "SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'index' AND m.tbl_name = 'HoaDon' AND m.sql IS NOT NULL AND (SELECT group_concat(name, ',') FROM (SELECT name FROM pragma_index_info(m.name) ORDER BY seqno)) LIKE 'MaKH,NgayHD%'", expect: { min: 1 } }] }
+  // Có index gồm cả hai cột nhưng đảo thứ tự (NgayHD, MaKH) thì vẫn dùng được, chỉ kém hơn: tính gần đúng.
+  C12: { probes: [
+    { label: 'Có index trên HoaDon gồm cả MaKH và NgayHD',
+      sql: "SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'index' AND m.tbl_name = 'HoaDon' AND m.sql IS NOT NULL AND (SELECT COUNT(*) FROM pragma_index_info(m.name) WHERE lower(name) IN ('makh', 'ngayhd')) = 2", expect: { min: 1 } },
+    { label: 'Cột lọc bằng (MaKH) đứng trước cột lọc khoảng (NgayHD)',
+      sql: "SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'index' AND m.tbl_name = 'HoaDon' AND m.sql IS NOT NULL AND (SELECT group_concat(name, ',') FROM (SELECT name FROM pragma_index_info(m.name) ORDER BY seqno)) LIKE 'MaKH,NgayHD%'", expect: { min: 1 } }] }
 };
 for (const q of questions) {
   if (q.part === 'B') {
