@@ -23,15 +23,9 @@ const warn = [];
 
 /* ---------- sections ---------- */
 const secStart = re => L.findIndex(l => re.test(l));
-const until = (from, stopRe) => { let j = from + 1; while (j < L.length && !stopRe.test(L[j])) j++; return j; };
-const sec1 = secStart(/^## 1\./), sec2 = secStart(/^## 2\./), sec3 = secStart(/^## 3\./);
+const sec3 = secStart(/^## 3\./);
 const body = (a, b) => L.slice(a + 1, b).join('\n').replace(/\n---\s*$/m, '').trim();
-// App là bộ luyện SQL chung: không lấy mục 0 của file nguồn (giới thiệu bài test của một công ty cụ thể),
-// không lấy Phần D (tự luận).
-const intro = {
-  sources: html(body(sec1, sec2).replace(/\n---\s*$/, '')),
-  plan: html(body(sec2, sec3).replace(/\n---\s*$/, '').replace(/Phần C \+ Phần D/g, 'Phần C'))
-};
+// App chỉ lấy lược đồ CSDL (mục 3) và Phần A–C; bỏ giới thiệu, lịch ôn, Phần D (tự luận) và checklist.
 const secA = secStart(/^## Phần A/);
 const schemaMd = body(sec3, secA);
 const setupTSQL = sqlBlocks(schemaMd)[0];
@@ -126,17 +120,14 @@ for (let i = 0; i < L.length; i++) {
   m = /^\*\*([A-C]\d+)\.\*\*\s*(.*)$/.exec(l);
   if (!m) continue;
   const id = m[1];
-  // Nhãn 🔴/🟡/⚪ ở đầu câu: khả năng gặp trong bài test (1 = hay gặp, 2 = khá hay gặp, 3 = ít gặp).
-  const pm = /^(🔴|🟡|⚪)️?\s*/u.exec(m[2]);
-  if (!pm) warn.push(`${id}: thiếu nhãn 🔴/🟡/⚪ ở đầu câu`);
-  let j = i + 1; const qLines = [pm ? m[2].slice(pm[0].length) : m[2]];
+  let j = i + 1; const qLines = [m[2]];
   while (j < L.length && !/^<details><summary>Đáp án<\/summary>/.test(L[j])) qLines.push(L[j++]);
   let k = j + 1; const aLines = [];
   while (k < L.length && !/^<\/details>/.test(L[k])) aLines.push(L[k++]);
   i = k;
   // Bỏ các chỗ trỏ sang câu tự luận, vì Phần D không có trong app.
   const ans = aLines.join('\n').trim().replace(/\s*\((?:Xem câu|Bảng đầy đủ ở câu) D\d+\.\)/g, '');
-  const q = { id, part, group: group || part, prio: pm ? { '🔴': 1, '🟡': 2, '⚪': 3 }[pm[1]] : 0, answer: html(ans) };
+  const q = { id, part, group: group || part, answer: html(ans) };
   if (part === 'A') {
     const opts = [], stem = [];
     for (const x of qLines) {
@@ -213,24 +204,15 @@ for (const q of questions) {
   }
 }
 
-/* ---------- Part E checklist ---------- */
-const secE = secStart(/^## Phần E/), secEnd = until(secE, /^---/);
-const items = []; let cur = null;
-for (const l of L.slice(secE + 1, secEnd)) {
-  if (/^\d+\.\s/.test(l)) { cur = l.replace(/^\d+\.\s/, ''); items.push(cur); }
-  else if (cur != null && l.trim()) items[items.length - 1] += '\n' + l.replace(/^ {4}/, '');
-}
-const checklist = items.map(s => html(s));
-
 const data = {
   built: new Date().toISOString().slice(0, 10),
-  intro, trapLine: inline(trapLine), partNote,
+  trapLine: inline(trapLine), partNote,
   schema: { tables, setupTSQL, setupSqlite },
   parts: Object.values(parts),
-  questions, checklist
+  questions
 };
 fs.writeFileSync(outPath, '/* Sinh tự động từ file markdown nguồn bằng tools/build.cjs — đừng sửa tay. */\nwindow.SQL_DATA = ' + JSON.stringify(data) + ';\n');
 const count = p => questions.filter(q => q.part === p).length;
-console.log('questions', ['A', 'B', 'C', 'D'].map(p => p + '=' + count(p)).join(' '), 'checklist', checklist.length, 'tables', tables.map(t => t.name + '(' + t.cols.length + ')').join(' '));
+console.log('questions', ['A', 'B', 'C', 'D'].map(p => p + '=' + count(p)).join(' '), 'tables', tables.map(t => t.name + '(' + t.cols.length + ')').join(' '));
 console.log('size', fs.statSync(outPath).size);
 console.log(warn.length ? 'WARN:\n  ' + warn.join('\n  ') : 'no warnings');

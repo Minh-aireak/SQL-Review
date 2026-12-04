@@ -11,17 +11,15 @@ const $$ = (s, el) => [...(el || document).querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fold = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
 const gradable = q => !!(q.ref || (q.check && (q.check.verify || q.check.probes)));
-// Khả năng gặp trong bài test SQL đầu vào (ước lượng), lấy từ nhãn 🔴/🟡/⚪ trong file nguồn.
-const PRIO = { 1: ['🔴', 'Hay gặp'], 2: ['🟡', 'Khá hay gặp'], 3: ['⚪', 'Ít gặp'] };
 const work = $('#work');
 
 /* ---------- lưu tiến độ trong trình duyệt ---------- */
 const KEY = 'sql-practice-v1', OLD_KEY = 'bravo-sql-v1';   // khóa cũ: chuyển tiến độ đã lưu sang khóa mới
-const S = { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, ck: {}, last: 'B1', exam: null, lastExam: null, filter: 'all', sandbox: '' };
+const S = { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, last: 'B1', exam: null, lastExam: null, examOk: {}, filter: 'all' };
 try {
   const raw = localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY);
   if (raw) Object.assign(S, JSON.parse(raw));
-  delete S.essay;
+  delete S.essay; delete S.ck; delete S.sandbox;   // các trang tự luận, checklist, bàn thử SQL đã bỏ
   if (S.exam) { S.exam.ids = (S.exam.ids || []).filter(id => byId.has(id)); if (!S.exam.ids.length) S.exam = null; }   // đề thi cũ có thể chứa câu đã bỏ
 } catch (e) { /* không lưu được: vẫn dùng bình thường */ }
 let saveTimer = 0;
@@ -29,17 +27,17 @@ function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { 
 let search = '';
 
 /* ---------- SQLite ---------- */
-let engine = null, engineErr = null, sbx = null;
+let engine = null, engineErr = null;
 const waiting = [];
 function boot() {
   if (typeof window.initSqlJs !== 'function') { engineErr = 'Không tải được SQLite (sql.js). Kiểm tra mạng rồi tải lại trang.'; onEngine(); return; }
   window.initSqlJs().then(SQL => { engine = TSQL.createEngine(SQL, D.schema.setupSqlite); onEngine(); })
     .catch(e => { engineErr = 'Không khởi động được SQLite: ' + (e && e.message || e); onEngine(); });
 }
-function onEngine() {
+function onEngine() {   // dòng trạng thái SQLite chỉ hiện khi không tải được
   $$('[data-needs-engine]').forEach(b => { b.disabled = !engine; });
   const s = $('#engine');
-  if (s) { s.textContent = engine ? 'SQLite đã sẵn sàng.' : (engineErr || 'Đang khởi động SQLite…'); s.className = engine ? 'ready' : engineErr ? 'bad' : ''; }
+  if (s) { s.textContent = engineErr || ''; s.className = engine ? 'ready' : engineErr ? 'bad' : ''; }
   if (engine) waiting.splice(0).forEach(f => f());
   if (engine && location.hash === '#db') fillCounts();
 }
@@ -123,7 +121,7 @@ function listIds() {
 function navIds(id) { const ids = listIds(); return ids.includes(id) ? ids : (S.exam ? S.exam.ids.slice() : QS.map(q => q.id)); }
 function cellStatus(q) {
   if (examActive()) return examAnswered(q) ? 'done' : '';
-  if (S.exam && S.exam.result && S.exam.result[q.id]) return S.exam.result[q.id].status;
+  if (S.exam && S.exam.result && S.exam.result[q.id]) { const x = S.exam.result[q.id]; return x.self || x.status; }
   return S.st[q.id] || '';
 }
 function renderSheet() {
@@ -140,19 +138,18 @@ function renderSheet() {
         if (S.seen[q.id] && !examActive()) c.push('seen');
         if (S.flag[q.id]) c.push('flag');
         if (cur === q.id) c.push('cur');
-        const pr = PRIO[q.prio];
-        const tip = q.id + (pr ? ' · ' + pr[0] + ' ' + pr[1] : '') + ' · ' + (q.title || q.text).slice(0, 80);
-        return `<a href="#${q.id}" class="${c.join(' ')}" title="${esc(tip)}" aria-label="${esc(tip)}"${pr ? ` data-p="${pr[0]}"` : ''}${cur === q.id ? ' aria-current="true"' : ''}>${q.id.slice(1)}</a>`;
+        const tip = q.id + ' · ' + (q.title || q.text).slice(0, 80);
+        return `<a href="#${q.id}" class="${c.join(' ')}" title="${esc(tip)}" aria-label="${esc(tip)}"${cur === q.id ? ' aria-current="true"' : ''}>${q.id.slice(1)}</a>`;
       }).join('') + '</div></section>';
   }
   $('#sheetBody').innerHTML = h || '<p class="muted">Không có câu nào khớp bộ lọc.</p>';
   const head = $('#sheetHead');
   if (S.exam) {
     head.innerHTML = examActive()
-      ? `<div class="examhead"><b>Đề thi thử</b><span>${S.exam.ids.length} câu · bài làm tự lưu</span><a class="btn ghost" href="#exam">Tổng quan đề</a></div>`
-      : `<div class="examhead"><b>Kết quả thi thử</b><span>Màu ô là kết quả bài thi</span><a class="btn ghost" href="#exam">Xem bảng điểm</a></div>`;
+      ? `<div class="examhead"><b>Đề thi thử · ${S.exam.ids.length} câu</b><a class="btn ghost" href="#exam">Tổng quan đề</a></div>`
+      : `<div class="examhead"><b>Kết quả thi thử</b><a class="btn ghost" href="#exam">Xem bảng điểm</a></div>`;
   } else if (!$('#q')) {
-    head.innerHTML = `<input id="q" type="search" placeholder="Tìm: NOT IN, B33, tồn kho…" aria-label="Tìm câu hỏi" autocomplete="off">
+    head.innerHTML = `<input id="q" type="search" placeholder="Tìm câu…" aria-label="Tìm câu hỏi" autocomplete="off">
       <div class="chips" role="group" aria-label="Lọc theo trạng thái">${[['all', 'Tất cả'], ['todo', 'Chưa làm'], ['wrong', 'Cần làm lại'], ['flag', 'Đánh dấu']].map(([k, t]) => `<button data-filter="${k}" aria-pressed="${S.filter === k}">${t}</button>`).join('')}</div>`;
     $('#q').value = search;
     $('#q').addEventListener('input', e => { search = e.target.value; renderSheet(); });
@@ -176,8 +173,7 @@ function qHead(q) {
   const ids = navIds(q.id), i = ids.indexOf(q.id);
   const prev = i > 0 ? ids[i - 1] : null, next = i >= 0 && i < ids.length - 1 ? ids[i + 1] : null;
   const grp = groupName.get(q.group) ? q.group + ' · ' + groupName.get(q.group) : D.parts.find(p => p.id === q.part).name;
-  const pr = PRIO[q.prio];
-  return `<div class="qhead"><div class="qtitle"><span class="qid">${q.id}</span>${pr ? `<span class="qprio p${q.prio}" title="Khả năng gặp trong bài test SQL đầu vào (ước lượng)">${pr[0]} ${pr[1]}</span>` : ''}<span class="qgroup">${esc(grp)}</span></div>
+  return `<div class="qhead"><div class="qtitle"><span class="qid">${q.id}</span><span class="qgroup">${esc(grp)}</span></div>
     <div class="qnav"><button class="ghost" data-act="flag" aria-pressed="${!!S.flag[q.id]}">${S.flag[q.id] ? '★ Đã đánh dấu' : '☆ Đánh dấu'}</button>${prev ? `<a class="btn ghost" href="#${prev}" title="Alt + ←">← ${prev}</a>` : ''}${next ? `<a class="btn ghost" href="#${next}" title="Alt + →">${next} →</a>` : ''}</div></div>`;
 }
 function editorHtml(id, value, hint, label) {
@@ -211,7 +207,7 @@ function renderA(q, exam) {
     return `<li><button class="${c}" data-act="opt" data-k="${o.k}" aria-pressed="${chosen === o.k}"><span class="k">${o.k}</span><span class="t">${o.html}</span></button></li>`;
   }).join('');
   let h = qHead(q) + `<div class="stem md">${q.stem}</div><ol class="opts" aria-label="Các phương án">${opts}</ol>`;
-  if (exam) h += `<p class="note exam">Đang thi thử: chọn đáp án, nộp bài xong mới biết đúng sai.</p>`;
+  if (exam) h += `<p class="note exam">Đang thi thử: nộp bài mới biết đúng sai.</p>`;
   if (reveal) {
     const ok = q.correct.includes(chosen);
     h += vbox(ok ? 'ok' : 'wrong', ok ? 'Đúng' : 'Chưa đúng', ok ? '' : `<p>Bạn chọn ${esc(chosen)}, đáp án đúng là <b>${q.correct.join(', ')}</b>.</p>`);
@@ -225,8 +221,8 @@ function renderSql(q, exam) {
   const val = exam ? (S.exam.ans[q.id] || '') : (S.ans[q.id] || '');
   let h = qHead(q) + `<div class="stem md">${q.stem}</div>`;
   if (q.check && q.check.note) h += `<p class="note">${q.check.note}</p>`;
-  if (!g && !exam) h += `<p class="note">Câu này cần cú pháp chỉ có trên SQL Server (procedure, function, trigger, TRY…CATCH, ALTER COLUMN…) nên không chấm tự động được. Viết bài, bấm <b>Chạy thử</b> cho phần chạy được, rồi mở đáp án và tự đánh giá.</p>`;
-  if (exam) h += `<p class="note exam">Đang thi thử: không chạy, không chấm, không xem đáp án, giống thi giấy. Bài làm tự lưu.</p>`;
+  if (!g && !exam) h += `<p class="note">Câu này không chấm tự động được: làm bài, xem đáp án rồi tự chấm.</p>`;
+  if (exam) h += `<p class="note exam">Đang thi thử: không chạy, không xem đáp án. Bài làm tự lưu.</p>`;
   h += schemaHtml();
   h += editorHtml('sql', val, exam ? '' : g ? 'Ctrl + Enter để chấm' : 'Ctrl + Enter để chạy thử');
   if (!exam) {
@@ -292,7 +288,7 @@ function schemaHtml() {
   const li = D.schema.tables.map(t => `<li><button class="tname" data-act="tbl" data-t="${t.name}" aria-expanded="false">${t.name}</button><span class="tcols">(${t.cols.map(c =>
     (c.pk ? `<u>${c.name}</u>` : c.name) + (c.fk ? `<i> → ${c.fk}</i>` : '')).join(', ')})</span></li>`).join('');
   const c = !!S.schemaCollapsed;
-  return `<section class="schema${c ? ' collapsed' : ''}" aria-label="Lược đồ CSDL mẫu"><div class="schemahead"><b>CSDL dùng cho đề</b><span class="hint">Gạch chân: khóa chính · →: khóa ngoại · bấm tên bảng để xem dữ liệu</span>` +
+  return `<section class="schema${c ? ' collapsed' : ''}" aria-label="Lược đồ CSDL mẫu"><div class="schemahead"><b>CSDL</b><span class="hint">Gạch chân: khóa chính · →: khóa ngoại · bấm tên bảng để xem dữ liệu</span>` +
     `<button class="ghost small" data-act="schema-toggle" aria-expanded="${!c}">${c ? 'Hiện lược đồ' : 'Thu gọn'}</button></div><ul>${li}</ul><div class="tdata" hidden></div></section>`;
 }
 function toggleTable(b) {
@@ -304,7 +300,7 @@ function toggleTable(b) {
   withEngine(() => {
     const t = D.schema.tables.find(x => x.name === name);
     const sql = 'SELECT * FROM ' + name;
-    const r = (location.hash === '#sandbox' && sbx) ? engine.runScript(sbx, sql) : engine.withDb(null, db => engine.runScript(db, sql));
+    const r = engine.withDb(null, db => engine.runScript(db, sql));
     const set = r.items[0];
     const types = t.cols.map(c => `${esc(c.name)} <i>${esc(c.type)}</i>`).join(' · ');
     box.innerHTML = set ? `<div class="cap">${esc(name)} · ${set.rows.length} dòng · ${types}</div>` + tableHtml(set) : errorHtml(r.error || { message: 'Không đọc được bảng ' + name });
@@ -317,9 +313,9 @@ function renderDb() {
   const cards = D.schema.tables.map(t => `<article class="tcard"><h3>${t.name}<small data-count="${t.name}"></small></h3><ul>${t.cols.map(c =>
     `<li><span class="cn${c.pk ? ' pk' : ''}">${esc(c.name)}</span><span class="ct">${esc(c.type)}${c.nullable ? '' : ' · NOT NULL'}</span>${c.pk ? '<span class="tag">khóa chính</span>' : ''}${c.fk ? `<span class="tag fk">→ ${esc(c.fk)}</span>` : ''}</li>`).join('')}</ul>
     <button class="ghost small" data-act="dbtable" data-t="${t.name}" data-needs-engine>Xem dữ liệu</button></article>`).join('');
-  work.innerHTML = `<h2>CSDL mẫu</h2><p class="lead">Bảy bảng kiểu bán hàng – kho của phần mềm kế toán. Phần B và C đều chạy trên dữ liệu này.</p>
+  work.innerHTML = `<h2>CSDL mẫu</h2>
     <p class="note">${D.trapLine}</p><div class="tcards">${cards}</div><div id="dbdata"></div>
-    <details class="setup"><summary>Script tạo CSDL cho SQL Server (chạy trên SSMS hoặc dbfiddle.uk để có cùng dữ liệu)</summary>
+    <details class="setup"><summary>Script tạo CSDL cho SQL Server</summary>
     <div class="actions"><button data-act="copy-setup">Chép script</button><span id="copied" class="muted" role="status"></span></div><pre><code>${esc(D.schema.setupTSQL)}</code></pre></details>`;
   fillCounts();
 }
@@ -331,65 +327,45 @@ function fillCounts() {
     el.textContent = r.items[0] ? r.items[0].rows[0][0] + ' dòng' : '';
   }));
 }
-function renderSandbox() {
-  work.innerHTML = `<h2>Bàn thử SQL</h2><p class="lead">Chạy câu lệnh T-SQL bất kỳ trên CSDL mẫu. Dữ liệu bạn sửa ở đây được giữ tới khi bấm <b>Làm mới dữ liệu</b> hoặc tải lại trang.</p>` +
-    editorHtml('sbx', S.sandbox || "SELECT TOP 5 h.SoHD, h.NgayHD, k.TenKH\nFROM HoaDon h\nJOIN KhachHang k ON k.MaKH = h.MaKH\nORDER BY h.NgayHD DESC;", 'Ctrl + Enter để chạy', 'Câu lệnh · T-SQL') +
-    `<div class="actions"><button class="primary" data-act="sbx-run" data-needs-engine>Chạy</button><button data-act="sbx-reset" data-needs-engine>Làm mới dữ liệu</button></div>` + schemaHtml() + `<div id="out" aria-live="polite"></div>`;
-  wireEditor($('#sbx'), v => { S.sandbox = v; save(); }, sandboxRun);
-  onEngine();
-}
-function sandboxRun() {
-  const sql = $('#sbx').value, out = $('#out');
-  withEngine(() => { if (!sbx) sbx = engine.fresh(); out.innerHTML = runHtml(engine.runScript(sbx, sql), true); });
-}
-function renderChecklist() {
-  const n = D.checklist.filter((_, i) => S.ck[i]).length;
-  work.innerHTML = `<h2>Checklist bẫy</h2><p class="lead">Đọc lại trước khi vào phòng thi. Đánh dấu những ý đã thuộc: <b id="ckn">${n}/${D.checklist.length}</b>.</p>
-    <ol class="cklist">${D.checklist.map((h, i) => `<li><input type="checkbox" id="ck${i}" data-ck="${i}"${S.ck[i] ? ' checked' : ''}><label for="ck${i}" class="md">${h}</label></li>`).join('')}</ol>`;
-}
-function renderGuide() {
-  work.innerHTML = `<h2>Hướng dẫn</h2>
-  <section class="guide md"><h3>Bộ chấm hoạt động thế nào</h3>
-  <ul>
-    <li>Bài làm chạy trên <b>SQLite ngay trong trình duyệt</b>. Trước khi chạy, bộ chấm tự chuyển các cú pháp T-SQL hay gặp: <code>TOP</code> và <code>TOP … WITH TIES</code>, <code>N'…'</code>, <code>ISNULL</code>, <code>CONVERT(…, 103)</code>, <code>DATEDIFF</code>, <code>DATEADD</code>, <code>OFFSET … FETCH</code>, <code>UPDATE … FROM … JOIN</code>, <code>DELETE … FROM … JOIN</code>, <code>SELECT … INTO</code>, nối chuỗi bằng <code>+</code>, <code>STRING_AGG</code>, <code>BEGIN TRAN</code>.</li>
-    <li>Kết quả của bạn được so với kết quả của đáp án mẫu. Không cần trùng tên cột hay thứ tự cột. Đề yêu cầu sắp xếp thì bộ chấm kiểm tra cả thứ tự.</li>
-    <li>Bộ chấm cảnh báo những chỗ <b>SQL Server sẽ báo lỗi mà SQLite bỏ qua</b>: cột ngoài GROUP BY, alias dùng trong WHERE/GROUP BY/HAVING, ORDER BY trong subquery hoặc view, quên <code>N'…'</code>, <code>= NULL</code>, cú pháp MySQL (<code>LIMIT</code>, <code>IFNULL</code>…). Có cảnh báo thì bài chỉ được tính <b>gần đúng</b>.</li>
-    <li>Giống SQL Server: <code>AVG</code> trên cột INT trả về số nguyên, chia hai số nguyên là chia nguyên, so sánh chuỗi không phân biệt hoa thường, khóa ngoại được kiểm tra.</li>
-    <li>Không chạy được trong trình duyệt: PIVOT, stored procedure, function, trigger, TRY…CATCH, biến <code>@</code>, <code>ALTER COLUMN</code>, <code>ADD CONSTRAINT</code>. Với các câu này, hãy so với đáp án, hoặc chạy trên SQL Server / <a href="https://dbfiddle.uk/" target="_blank" rel="noopener">dbfiddle.uk</a>.</li>
-    <li>Phím tắt: <kbd>Ctrl</kbd> + <kbd>Enter</kbd> để chấm hoặc chạy; <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd> để sang câu trước / sau.</li>
-    <li>Tiến độ và bài làm được lưu trong trình duyệt này.</li>
-    <li>Ký hiệu ở mỗi câu là ước lượng khả năng gặp trong bài test SQL đầu vào cho thực tập sinh: 🔴 hay gặp, 🟡 khá hay gặp, ⚪ ít gặp. Nên làm chắc các câu 🔴 trước.</li>
-  </ul>
-  <div class="actions"><button class="ghost" data-act="reset-progress">Xóa toàn bộ tiến độ</button></div></section>
-  <section class="guide md"><h3>Lịch ôn 6 ngày</h3>${D.intro.plan}</section>
-  <section class="guide md"><h3>Nguồn luyện thêm</h3>${D.intro.sources}</section>`;
-}
-
 /* ---------- thi thử ---------- */
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const natural = (x, y) => x[0] === y[0] ? +x.slice(1) - +y.slice(1) : x < y ? -1 : 1;
+const EXAM_PARTS = [['A', 'Trắc nghiệm', 10], ['B', 'Viết truy vấn', 15], ['C', 'DDL · DML · T-SQL', 5]];
+// Đề thi thử chỉ rút những câu chưa làm đúng ở các lần thi trước (S.examOk); "Làm lại từ đầu" xóa danh sách này.
+const examPool = p => QS.filter(q => q.part === p && !S.examOk[q.id]).map(q => q.id);
+// Câu không chấm tự động được: người làm xem đáp án rồi tự chấm; chấm đúng thì cũng bỏ khỏi đề sau.
+function examSelf(id, v) {
+  const x = S.exam && S.exam.result && S.exam.result[id];
+  if (!x || x.status !== 'self') return;
+  x.self = v; S.st[id] = v;
+  if (v === 'ok') S.examOk[id] = true; else delete S.examOk[id];
+  save();
+}
 function renderExam() {
   if (S.exam && S.exam.result) return renderExamResult();
   if (S.exam) {
     const rows = S.exam.ids.map(id => { const q = byId.get(id); return `<li><a href="#${id}">${id}</a><span class="${examAnswered(q) ? 'tagok' : 'muted'}">${examAnswered(q) ? 'đã làm' : 'chưa làm'}</span><span class="qt">${esc((q.title || q.text).slice(0, 90))}</span></li>`; }).join('');
-    work.innerHTML = `<h2>Đang thi thử</h2><p class="lead">Bấm vào ô trong phiếu trả lời để làm từng câu. Hết giờ, bài tự nộp.</p>
+    work.innerHTML = `<h2>Đang thi thử</h2><p class="lead">Bấm ô trong phiếu trả lời để làm. Hết giờ tự nộp.</p>
       <div class="actions"><button class="primary" data-act="exam-submit">Nộp bài</button><button class="ghost" data-act="exam-quit">Bỏ bài thi</button></div><ol class="examlist">${rows}</ol>`;
     return;
   }
-  const last = S.lastExam ? `<p class="note">Lần thi gần nhất (${esc(S.lastExam.date)}): ${S.lastExam.score}/${S.lastExam.total} câu chấm tự động, ${S.lastExam.pct}%.</p>` : '';
-  work.innerHTML = `<h2>Thi thử</h2><p class="lead">Rút ngẫu nhiên câu hỏi, bấm giờ và làm như thi giấy: không chạy thử, không xem đáp án. Nộp bài xong mới chấm.</p>${last}
-    <form id="examForm" class="examform">
-      <label>Trắc nghiệm<input id="nA" type="number" min="0" max="52" value="10"></label>
-      <label>Viết truy vấn<input id="nB" type="number" min="0" max="46" value="15"></label>
-      <label>DDL · DML · T-SQL<input id="nC" type="number" min="0" max="12" value="5"></label>
+  const last = S.lastExam ? `<p class="note">Lần thi gần nhất (${esc(S.lastExam.date)}): ${S.lastExam.score}/${S.lastExam.total} câu, ${S.lastExam.pct}%.</p>` : '';
+  const left = {}; EXAM_PARTS.forEach(([p]) => { left[p] = examPool(p).length; });
+  const remain = left.A + left.B + left.C, passed = QS.filter(q => S.examOk[q.id]).length;
+  const pool = `<div class="pool"><p>${remain
+    ? `Còn <b>${remain}/${QS.length}</b> câu chưa làm đúng (A ${left.A} · B ${left.B} · C ${left.C}).`
+    : `Đã làm đúng cả ${QS.length} câu.`}</p>
+    <button class="ghost" data-act="exam-pool-reset"${passed ? '' : ' disabled'}>Làm lại từ đầu</button></div>`;
+  work.innerHTML = `<h2>Thi thử</h2><p class="lead">Rút ngẫu nhiên, bấm giờ, nộp bài mới chấm. Câu đã làm đúng sẽ không bị rút lại.</p>${last}${pool}
+    <form id="examForm" class="examform" novalidate>
+      ${EXAM_PARTS.map(([p, name, def]) => `<label>${name}<input id="n${p}" type="number" min="0" max="${left[p]}" value="${Math.min(def, left[p])}"></label>`).join('')}
       <label>Thời gian (phút)<input id="mins" type="number" min="5" max="240" value="60"></label>
-      <button class="primary" type="submit">Bắt đầu</button>
-    </form>
-    <p class="muted">Mặc định giống buổi thi thử ngày 6 trong lịch ôn: 10 trắc nghiệm, 15 truy vấn, 5 câu DDL/T-SQL trong 60 phút.</p>`;
+      <button class="primary" type="submit"${remain ? '' : ' disabled'}>Bắt đầu</button>
+    </form>`;
   $('#examForm').addEventListener('submit', e => {
     e.preventDefault();
     const n = id => Math.max(0, Math.floor(+$('#' + id).value || 0));
-    const pick = (p, k) => shuffle(QS.filter(q => q.part === p).map(q => q.id)).slice(0, k).sort(natural);
+    const pick = (p, k) => shuffle(examPool(p)).slice(0, k).sort(natural);
     const ids = [...pick('A', n('nA')), ...pick('B', n('nB')), ...pick('C', n('nC'))];
     if (!ids.length) return;
     S.exam = { ids, start: Date.now(), minutes: Math.max(5, n('mins')), ans: {}, choice: {}, result: null };
@@ -422,6 +398,7 @@ function submitExam() {
     for (const id of S.exam.ids) {
       const r = res[id]; if (r.status === 'self') continue;
       S.st[id] = r.status;
+      if (r.status === 'ok') S.examOk[id] = true; else delete S.examOk[id];
       const q = byId.get(id);
       if (q.part === 'A' && S.exam.choice[id]) S.choice[id] = S.exam.choice[id];
       if ((q.part === 'B' || q.part === 'C') && S.exam.ans[id] && !(S.ans[id] || '').trim()) S.ans[id] = S.exam.ans[id];
@@ -447,12 +424,14 @@ function renderExamResult() {
   const rows = S.exam.ids.map(id => {
     const q = byId.get(id), x = r[id];
     const mine = q.part === 'A' ? '' : (S.exam.ans[id] || '');
-    return `<li class="p-${x.status}"><span class="mark" aria-hidden="true">${MARK[x.status]}</span><div><a href="#${id}"><b>${id}</b></a> <span class="muted">${WORD[x.status]}</span><p class="small">${esc(x.note || '')}</p>${mine ? `<details><summary>Bài làm của bạn</summary><pre><code>${esc(mine)}</code></pre></details>` : ''}</div></li>`;
+    const st = x.self || x.status, word = x.self ? 'Tự chấm: ' + WORD[x.self].toLowerCase() : WORD[x.status];
+    const self = x.status === 'self' && !x.self
+      ? `<div class="selfgrade"><span>Tự chấm:</span><button class="small" data-act="exam-self" data-id="${id}" data-v="ok">Mình làm đúng</button><button class="small" data-act="exam-self" data-id="${id}" data-v="wrong">Còn thiếu / sai</button></div>` : '';
+    return `<li class="p-${st}"><span class="mark" aria-hidden="true">${MARK[st]}</span><div><a href="#${id}"><b>${id}</b></a> <span class="muted">${word}</span><p class="small">${esc(x.note || '')}</p>${mine ? `<details><summary>Bài làm của bạn</summary><pre><code>${esc(mine)}</code></pre></details>` : ''}${self}</div></li>`;
   }).join('');
   work.innerHTML = `<h2>Kết quả thi thử</h2>
-    <div class="scorebar"><div class="big"><b>${sc.pct}%</b><span>${sc.score}/${sc.total} câu chấm tự động · gần đúng tính nửa câu · làm trong ${used} phút</span></div><div class="stats">${byPart}</div></div>
-    <p class="muted">Câu T-SQL chỉ chạy được trên SQL Server (procedure, function, trigger…) không chấm tự động được: mở câu đó, xem đáp án rồi tự đánh giá.</p>
-    <div class="actions"><button class="primary" data-act="exam-exit">Kết thúc, về chế độ luyện</button><button data-act="exam-new">Làm đề mới</button></div>
+    <div class="scorebar"><div class="big"><b>${sc.pct}%</b><span>${sc.score}/${sc.total} câu · ${used} phút</span></div><div class="stats">${byPart}</div></div>
+    <div class="actions"><button class="primary" data-act="exam-exit">Về chế độ luyện</button><button data-act="exam-new">Làm đề mới</button></div>
     <ul class="parts results">${rows}</ul>`;
 }
 function exitExam() {
@@ -470,7 +449,7 @@ function tick() {
 setInterval(tick, 1000);
 
 /* ---------- điều hướng ---------- */
-const VIEWS = { db: renderDb, sandbox: renderSandbox, checklist: renderChecklist, guide: renderGuide, exam: renderExam };
+const VIEWS = { db: renderDb, exam: renderExam };
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   document.body.classList.remove('sheet-open');
@@ -514,7 +493,7 @@ document.addEventListener('click', e => {
       else { b.dataset.armed = '1'; b.textContent = 'Bấm lần nữa để xóa'; setTimeout(() => { if (b.isConnected) { b.textContent = 'Xóa bài làm'; delete b.dataset.armed; } }, 3000); }
       break;
     }
-    case 'self-ok': case 'self-wrong': if (q) { S.st[q.id] = act === 'self-ok' ? 'ok' : 'wrong'; save(); renderSheet(); renderStats(); b.parentElement.innerHTML = `<span>Đã ghi nhận: <b>${act === 'self-ok' ? 'đúng' : 'cần làm lại'}</b>.</span>`; } break;
+    case 'self-ok': case 'self-wrong': if (q) { S.st[q.id] = act === 'self-ok' ? 'ok' : 'wrong'; examSelf(q.id, S.st[q.id]); save(); renderSheet(); renderStats(); b.parentElement.innerHTML = `<span>Đã ghi nhận: <b>${act === 'self-ok' ? 'đúng' : 'cần làm lại'}</b>.</span>`; } break;
     case 'runcode': withEngine(() => { const r = engine.withDb(b._env, db => engine.runScript(db, b._code.textContent)); b._out.innerHTML = runHtml(r, false); }); break;
     case 'dbtable': withEngine(() => { const r = engine.withDb(null, db => engine.runScript(db, 'SELECT * FROM ' + b.dataset.t)); const box = $('#dbdata'); box.innerHTML = `<h3>${esc(b.dataset.t)}</h3>` + tableHtml(r.items[0]); box.scrollIntoView({ block: 'start', behavior: 'smooth' }); }); break;
     case 'copy-setup': {
@@ -523,8 +502,6 @@ document.addEventListener('click', e => {
       else done('Không chép được, hãy bôi đen đoạn script bên dưới.');
       break;
     }
-    case 'sbx-run': sandboxRun(); break;
-    case 'sbx-reset': withEngine(() => { if (sbx) sbx.close(); sbx = engine.fresh(); $('#out').innerHTML = '<p class="msg">Đã làm mới dữ liệu mẫu.</p>'; }); break;
     case 'exam-submit': submitExam(); break;
     case 'exam-quit':
       if (b.dataset.armed) { S.exam = null; save(); location.hash = '#exam'; route(); }
@@ -532,15 +509,17 @@ document.addEventListener('click', e => {
       break;
     case 'exam-exit': exitExam(); location.hash = '#' + (S.last && byId.has(S.last) ? S.last : 'B1'); break;
     case 'exam-new': exitExam(); route(); break;
+    case 'exam-self': examSelf(b.dataset.id, b.dataset.v); renderExamResult(); renderSheet(); renderStats(); break;
+    case 'exam-pool-reset':
+      if (b.dataset.armed) { S.examOk = {}; save(); renderExam(); }
+      else { b.dataset.armed = '1'; b.textContent = 'Bấm lần nữa để làm lại từ đầu'; }
+      break;
     case 'reset-progress':
-      if (b.dataset.armed) { Object.assign(S, { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, ck: {}, exam: null, lastExam: null }); save(); renderSheet(); renderStats(); b.textContent = 'Đã xóa toàn bộ tiến độ'; delete b.dataset.armed; }
-      else { b.dataset.armed = '1'; b.textContent = 'Bấm lần nữa để xóa hết'; }
+      // Nút Reset trên thanh công cụ: xóa toàn bộ tiến độ (bài làm, kết quả, đánh dấu, đề thi, kho câu thi thử).
+      if (b.dataset.armed) { Object.assign(S, { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, exam: null, lastExam: null, examOk: {} }); save(); b.textContent = 'Reset'; delete b.dataset.armed; route(); }
+      else { b.dataset.armed = '1'; b.textContent = 'Bấm lần nữa để xóa hết'; setTimeout(() => { if (b.dataset.armed) { b.textContent = 'Reset'; delete b.dataset.armed; } }, 4000); }
       break;
   }
-});
-document.addEventListener('change', e => {
-  const c = e.target.closest('[data-ck]');
-  if (c) { S.ck[c.dataset.ck] = c.checked; save(); const n = $('#ckn'); if (n) n.textContent = D.checklist.filter((_, i) => S.ck[i]).length + '/' + D.checklist.length; }
 });
 document.addEventListener('keydown', e => {
   if (!e.altKey || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
