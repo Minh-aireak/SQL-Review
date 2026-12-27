@@ -5,7 +5,23 @@ const D = window.SQL_DATA;
 const QS = D.questions;
 const byId = new Map(QS.map(q => [q.id, q]));
 const groupName = new Map();
-D.parts.forEach(p => p.groups.forEach(g => groupName.set(g.id, g.name)));
+// Mức độ giờ ghi riêng cho từng câu, nên bỏ chữ "Nâng cao:" ở đầu tên nhóm B.V.
+D.parts.forEach(p => p.groups.forEach(g => groupName.set(g.id, g.name.replace(/^Nâng cao:\s*(.)/i, (m, c) => c.toUpperCase()))));
+
+/* ---------- mức độ: cơ bản / nâng cao ---------- */
+// Cơ bản: kiến thức nền đề nào cũng hỏi. Gồm truy vấn một tầng (lọc, JOIN, GROUP BY / HAVING, subquery so với MAX/AVG,
+// IN, NOT EXISTS) và DDL/DML thường (CREATE, ALTER, UPDATE, DELETE, INSERT … SELECT, VIEW, INDEX).
+// Nâng cao: bẫy hoặc chi tiết riêng của SQL Server; subquery tương quan theo nhóm; phép chia; gộp hai tầng; CTE,
+// window function, PIVOT, báo cáo nhiều bước; procedure, function, trigger, transaction.
+const ADVANCED = new Set(('A6 A8 A9 A10 A12 A19 A22 A23 A24 A25 A26 A27 A28 A32 A33 A35 A39 A40 A42 A43 A47 A50 A52 '
+  + 'B28 B29 B31 B33 B34 B35 B37 B38 B39 B40 B41 B42 B43 B44 B45 B46 '
+  + 'C8 C9 C10 C11').split(' '));
+const LEVELS = [['basic', 'Cơ bản'], ['adv', 'Nâng cao']];
+const levelOf = q => ADVANCED.has(q.id) ? 'adv' : 'basic';
+const levelName = q => LEVELS.find(l => l[0] === levelOf(q))[1];
+// Thứ tự đi qua các câu (nút ←/→, Alt + mũi tên) theo đúng phiếu trả lời: từng phần, cơ bản trước rồi nâng cao.
+const ORDER = new Map(D.parts.flatMap(p => LEVELS.flatMap(([lv]) => QS.filter(q => q.part === p.id && levelOf(q) === lv))).map((q, i) => [q.id, i]));
+const byOrder = (x, y) => ORDER.get(x) - ORDER.get(y);
 const $ = (s, el) => (el || document).querySelector(s);
 const $$ = (s, el) => [...(el || document).querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -107,7 +123,7 @@ function examAnswered(q) {
   return !!(S.exam.ans[q.id] || '').trim();
 }
 function listIds() {
-  if (S.exam) return S.exam.ids.slice();
+  if (S.exam) return S.exam.ids.slice().sort(byOrder);
   const term = fold(search.trim());
   return QS.filter(q => {
     const st = S.st[q.id];
@@ -116,9 +132,9 @@ function listIds() {
     if (S.filter === 'flag' && !S.flag[q.id]) return false;
     if (term && !fold(q.id + ' ' + (q.title || '') + ' ' + q.text).includes(term)) return false;
     return true;
-  }).map(q => q.id);
+  }).map(q => q.id).sort(byOrder);
 }
-function navIds(id) { const ids = listIds(); return ids.includes(id) ? ids : (S.exam ? S.exam.ids.slice() : QS.map(q => q.id)); }
+function navIds(id) { const ids = listIds(); return ids.includes(id) ? ids : (S.exam ? S.exam.ids.slice().sort(byOrder) : QS.map(q => q.id).sort(byOrder)); }
 function cellStatus(q) {
   if (examActive()) return examAnswered(q) ? 'done' : '';
   if (S.exam && S.exam.result && S.exam.result[q.id]) { const x = S.exam.result[q.id]; return x.self || x.status; }
@@ -130,17 +146,23 @@ function renderSheet() {
   for (const p of D.parts) {
     const all = QS.filter(q => q.part === p.id), qs = all.filter(q => ids.has(q.id));
     if (!qs.length) continue;
-    const ok = all.filter(q => S.st[q.id] === 'ok').length;
-    h += `<section class="part"><h3><span>${p.id} · ${esc(p.name)}</span><small>${S.exam ? qs.length + ' câu' : ok + '/' + all.length + ' đúng'}</small></h3><div class="grid">` +
-      qs.map(q => {
-        const st = cellStatus(q), c = ['cell'];
-        if (st === 'ok') c.push('s-ok'); else if (st === 'partial') c.push('s-partial'); else if (st === 'wrong' || st === 'error') c.push('s-wrong'); else if (st === 'done') c.push('s-done'); else if (st === 'self') c.push('s-self');
-        if (S.seen[q.id] && !examActive()) c.push('seen');
-        if (S.flag[q.id]) c.push('flag');
-        if (cur === q.id) c.push('cur');
-        const tip = q.id + ' · ' + (q.title || q.text).slice(0, 80);
-        return `<a href="#${q.id}" class="${c.join(' ')}" title="${esc(tip)}" aria-label="${esc(tip)}"${cur === q.id ? ' aria-current="true"' : ''}>${q.id.slice(1)}</a>`;
-      }).join('') + '</div></section>';
+    const okOf = list => list.filter(q => S.st[q.id] === 'ok').length;
+    const cell = q => {
+      const st = cellStatus(q), c = ['cell'];
+      if (st === 'ok') c.push('s-ok'); else if (st === 'partial') c.push('s-partial'); else if (st === 'wrong' || st === 'error') c.push('s-wrong'); else if (st === 'done') c.push('s-done'); else if (st === 'self') c.push('s-self');
+      if (S.seen[q.id] && !examActive()) c.push('seen');
+      if (S.flag[q.id]) c.push('flag');
+      if (cur === q.id) c.push('cur');
+      const tip = q.id + ' · ' + levelName(q) + ' · ' + (q.title || q.text).slice(0, 80);
+      return `<a href="#${q.id}" class="${c.join(' ')}" title="${esc(tip)}" aria-label="${esc(tip)}"${cur === q.id ? ' aria-current="true"' : ''}>${q.id.slice(1)}</a>`;
+    };
+    // Mỗi phần chia 2 khối: Cơ bản, Nâng cao.
+    const blocks = LEVELS.map(([lv, name]) => {
+      const lvAll = all.filter(q => levelOf(q) === lv), lvQs = qs.filter(q => levelOf(q) === lv);
+      if (!lvQs.length) return '';
+      return `<div class="lvl lv-${lv}"><h4><span>${name}</span><small>${S.exam ? lvQs.length + ' câu' : okOf(lvAll) + '/' + lvAll.length}</small></h4><div class="grid">${lvQs.map(cell).join('')}</div></div>`;
+    }).join('');
+    h += `<section class="part"><h3><span>${p.id} · ${esc(p.name)}</span><small>${S.exam ? qs.length + ' câu' : okOf(all) + '/' + all.length + ' đúng'}</small></h3>${blocks}</section>`;
   }
   $('#sheetBody').innerHTML = h || '<p class="muted">Không có câu nào khớp bộ lọc.</p>';
   const head = $('#sheetHead');
@@ -173,7 +195,7 @@ function qHead(q) {
   const ids = navIds(q.id), i = ids.indexOf(q.id);
   const prev = i > 0 ? ids[i - 1] : null, next = i >= 0 && i < ids.length - 1 ? ids[i + 1] : null;
   const grp = groupName.get(q.group) ? q.group + ' · ' + groupName.get(q.group) : D.parts.find(p => p.id === q.part).name;
-  return `<div class="qhead"><div class="qtitle"><span class="qid">${q.id}</span><span class="qgroup">${esc(grp)}</span></div>
+  return `<div class="qhead"><div class="qtitle"><span class="qid">${q.id}</span><span class="qlvl lv-${levelOf(q)}">${levelName(q)}</span><span class="qgroup">${esc(grp)}</span></div>
     <div class="qnav"><button class="ghost" data-act="flag" aria-pressed="${!!S.flag[q.id]}">${S.flag[q.id] ? '★ Đã đánh dấu' : '☆ Đánh dấu'}</button>${prev ? `<a class="btn ghost" href="#${prev}" title="Alt + ←">← ${prev}</a>` : ''}${next ? `<a class="btn ghost" href="#${next}" title="Alt + →">${next} →</a>` : ''}</div></div>`;
 }
 function editorHtml(id, value, hint, label) {
@@ -366,7 +388,7 @@ function renderExam() {
     e.preventDefault();
     const n = id => Math.max(0, Math.floor(+$('#' + id).value || 0));
     const pick = (p, k) => shuffle(examPool(p)).slice(0, k).sort(natural);
-    const ids = [...pick('A', n('nA')), ...pick('B', n('nB')), ...pick('C', n('nC'))];
+    const ids = [...pick('A', n('nA')), ...pick('B', n('nB')), ...pick('C', n('nC'))].sort(byOrder);
     if (!ids.length) return;
     S.exam = { ids, start: Date.now(), minutes: Math.max(5, n('mins')), ans: {}, choice: {}, result: null };
     save(); location.hash = '#' + ids[0];

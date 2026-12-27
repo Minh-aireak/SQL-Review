@@ -72,6 +72,12 @@ button[aria-pressed="true"]{border-color:var(--sky);background:var(--panel2);col
 .part{margin-top:18px}
 .part h3{display:flex;justify-content:space-between;align-items:baseline;font-size:14px;font-weight:600;color:var(--ink2);margin:0 0 8px}
 .part h3 small{font-weight:400;color:var(--ink3);font-size:13px;font-variant-numeric:tabular-nums}
+.lvl+.lvl{margin-top:10px}
+.lvl h4{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);margin:0 0 6px}
+.lvl h4 small{font-size:12px;font-weight:400;letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums}
+.lvl.lv-adv h4 span{color:var(--sky)}
+.qlvl{align-self:center;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2);white-space:nowrap}
+.qlvl.lv-adv{border-color:var(--sky);color:var(--sky)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(31px,1fr));gap:4px}
 .cell{position:relative;display:grid;place-items:center;height:31px;border-radius:6px;border:1px solid var(--line2);color:var(--ink2);font-size:13px;text-decoration:none;font-variant-numeric:tabular-nums}
 .cell:hover{border-color:var(--sky);color:#fff}
