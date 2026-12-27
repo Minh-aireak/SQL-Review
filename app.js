@@ -14,8 +14,9 @@ D.parts.forEach(p => p.groups.forEach(g => groupName.set(g.id, g.name.replace(/^
 // Nâng cao: bẫy hoặc chi tiết riêng của SQL Server; subquery tương quan theo nhóm; phép chia; gộp hai tầng; CTE,
 // window function, PIVOT, báo cáo nhiều bước; procedure, function, trigger, transaction.
 const ADVANCED = new Set(('A6 A8 A9 A10 A12 A19 A22 A23 A24 A25 A26 A27 A28 A32 A33 A35 A39 A40 A42 A43 A47 A50 A52 '
-  + 'B28 B29 B31 B33 B34 B35 B37 B38 B39 B40 B41 B42 B43 B44 B45 B46 '
-  + 'C8 C9 C10 C11').split(' '));
+  + 'B9 B10 B11 B12 B13 B14 '
+  + 'C28 C29 C31 C33 C34 C35 C37 C38 C39 C40 C41 C42 C43 C44 C45 C46 '
+  + 'D8 D9 D10 D11').split(' '));
 const LEVELS = [['basic', 'Cơ bản'], ['adv', 'Nâng cao']];
 const levelOf = q => ADVANCED.has(q.id) ? 'adv' : 'basic';
 const levelName = q => LEVELS.find(l => l[0] === levelOf(q))[1];
@@ -31,10 +32,23 @@ const work = $('#work');
 
 /* ---------- lưu tiến độ trong trình duyệt ---------- */
 const KEY = 'sql-practice-v1', OLD_KEY = 'bravo-sql-v1';   // khóa cũ: chuyển tiến độ đã lưu sang khóa mới
-const S = { ans: {}, st: {}, choice: {}, flag: {}, seen: {}, last: 'B1', exam: null, lastExam: null, examOk: {}, filter: 'all' };
+// v2 (12/2026): thêm phần B "Quan hệ giữa các bảng"; phần B cũ (truy vấn) thành C, phần C cũ (DDL / T-SQL) thành D.
+const DATA_V = 2;
+const S = { v: DATA_V, ans: {}, st: {}, choice: {}, flag: {}, seen: {}, last: 'C1', exam: null, lastExam: null, examOk: {}, filter: 'all' };
+// Đổi mã câu trong tiến độ đã lưu ở bản cũ: B12 → C12, C10 → D10. Mã D cũ (phần tự luận đã bỏ từ lâu) thì bỏ đi.
+const renameV1 = id => /^D\d/.test(id) ? null : id.replace(/^C(\d+)$/, 'D$1').replace(/^B(\d+)$/, 'C$1');
+function migrateV1(s) {
+  const remap = o => { const r = {}; for (const [k, v] of Object.entries(o || {})) { const n = renameV1(k); if (n) r[n] = v; } return r; };
+  ['ans', 'st', 'choice', 'flag', 'seen', 'examOk'].forEach(k => { if (s[k]) s[k] = remap(s[k]); });
+  if (s.last) s.last = renameV1(s.last) || 'C1';
+  if (s.exam) {
+    s.exam.ids = (s.exam.ids || []).map(renameV1).filter(Boolean);
+    ['ans', 'choice', 'result'].forEach(k => { if (s.exam[k]) s.exam[k] = remap(s.exam[k]); });
+  }
+}
 try {
   const raw = localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY);
-  if (raw) Object.assign(S, JSON.parse(raw));
+  if (raw) { const saved = JSON.parse(raw); if ((saved.v || 1) < DATA_V) migrateV1(saved); Object.assign(S, saved); S.v = DATA_V; }
   delete S.essay; delete S.ck; delete S.sandbox;   // các trang tự luận, checklist, bàn thử SQL đã bỏ
   if (S.exam) { S.exam.ids = (S.exam.ids || []).filter(id => byId.has(id)); if (!S.exam.ids.length) S.exam = null; }   // đề thi cũ có thể chứa câu đã bỏ
 } catch (e) { /* không lưu được: vẫn dùng bình thường */ }
@@ -198,8 +212,8 @@ function qHead(q) {
   return `<div class="qhead"><div class="qtitle"><span class="qid">${q.id}</span><span class="qlvl lv-${levelOf(q)}">${levelName(q)}</span><span class="qgroup">${esc(grp)}</span></div>
     <div class="qnav"><button class="ghost" data-act="flag" aria-pressed="${!!S.flag[q.id]}">${S.flag[q.id] ? '★ Đã đánh dấu' : '☆ Đánh dấu'}</button>${prev ? `<a class="btn ghost" href="#${prev}" title="Alt + ←">← ${prev}</a>` : ''}${next ? `<a class="btn ghost" href="#${next}" title="Alt + →">${next} →</a>` : ''}</div></div>`;
 }
-function editorHtml(id, value, hint, label) {
-  return `<div class="ed"><div class="edbar"><label for="${id}">${label || 'Bài làm · T-SQL'}</label><span>${esc(hint || '')}</span></div><textarea id="${id}" class="code" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="SELECT …">${esc(value || '')}</textarea></div>`;
+function editorHtml(id, value, hint, label, placeholder) {
+  return `<div class="ed"><div class="edbar"><label for="${id}">${label || 'Bài làm · T-SQL'}</label><span>${esc(hint || '')}</span></div><textarea id="${id}" class="code" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="${esc(placeholder || 'SELECT …')}">${esc(value || '')}</textarea></div>`;
 }
 function wireEditor(ta, onChange, onSubmit) {
   ta.addEventListener('input', () => onChange(ta.value));
@@ -246,9 +260,12 @@ function renderSql(q, exam) {
   if (!g && !exam) h += `<p class="note">Câu này không chấm tự động được: làm bài, xem đáp án rồi tự chấm.</p>`;
   if (exam) h += `<p class="note exam">Đang thi thử: không chạy, không xem đáp án. Bài làm tự lưu.</p>`;
   h += schemaHtml();
-  h += editorHtml('sql', val, exam ? '' : g ? 'Ctrl + Enter để chấm' : 'Ctrl + Enter để chạy thử');
+  // Câu viết lời (thiết kế, chuẩn hóa…): không có gì để chạy, chỉ viết bài rồi xem đáp án.
+  const text = q.mode === 'text';
+  h += text ? editorHtml('sql', val, '', 'Bài làm', 'Viết câu trả lời: bảng, khóa chính, khóa ngoại, quan hệ…')
+    : editorHtml('sql', val, exam ? '' : g ? 'Ctrl + Enter để chấm' : 'Ctrl + Enter để chạy thử');
   if (!exam) {
-    h += `<div class="actions">${g ? '<button class="primary" data-act="grade" data-needs-engine>Chấm bài</button>' : ''}<button data-act="run" data-needs-engine>Chạy thử</button>` +
+    h += `<div class="actions">${g ? '<button class="primary" data-act="grade" data-needs-engine>Chấm bài</button>' : ''}${text ? '' : '<button data-act="run" data-needs-engine>Chạy thử</button>'}` +
       `<button data-act="answer">${S.seen[q.id] ? 'Đáp án' : 'Xem đáp án'}</button><button class="ghost" data-act="clear">Xóa bài làm</button></div>` +
       `<div id="out" aria-live="polite"></div><section id="ans" class="answer md" hidden></section>`;
   }
@@ -258,7 +275,7 @@ function renderSql(q, exam) {
     if (exam) { S.exam.ans[q.id] = v; if (wasEmpty !== !v.trim()) { wasEmpty = !v.trim(); renderSheet(); renderStats(); } }
     else S.ans[q.id] = v;
     save();
-  }, exam ? null : () => (g ? doGrade(q) : doRun(q)));
+  }, exam || text ? null : () => (g ? doGrade(q) : doRun(q)));
 }
 function doRun(q) {
   const sql = $('#sql').value, out = $('#out');
@@ -286,7 +303,7 @@ function showAnswer(q) {
   const ans = $('#ans'); if (!ans) return;
   if (!ans.hidden) { ans.hidden = true; return; }
   S.seen[q.id] = true; save(); renderSheet();
-  const self = (q.part === 'C' && !gradable(q))
+  const self = (q.part !== 'A' && !gradable(q))
     ? `<div class="selfgrade"><span>Tự đánh giá:</span><button data-act="self-ok">Mình làm đúng</button><button data-act="self-wrong">Còn thiếu / sai</button></div>` : '';
   ans.innerHTML = `<h4>Đáp án</h4>${q.answer}${self}`;
   decorateCode(ans, q);
@@ -352,7 +369,7 @@ function fillCounts() {
 /* ---------- thi thử ---------- */
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 const natural = (x, y) => x[0] === y[0] ? +x.slice(1) - +y.slice(1) : x < y ? -1 : 1;
-const EXAM_PARTS = [['A', 'Trắc nghiệm', 10], ['B', 'Viết truy vấn', 15], ['C', 'DDL · DML · T-SQL', 5]];
+const EXAM_PARTS = [['A', 'Trắc nghiệm', 10], ['B', 'Quan hệ giữa các bảng', 2], ['C', 'Viết truy vấn', 15], ['D', 'DDL · DML · T-SQL', 5]];
 // Đề thi thử chỉ rút những câu chưa làm đúng ở các lần thi trước (S.examOk); "Làm lại từ đầu" xóa danh sách này.
 const examPool = p => QS.filter(q => q.part === p && !S.examOk[q.id]).map(q => q.id);
 // Câu không chấm tự động được: người làm xem đáp án rồi tự chấm; chấm đúng thì cũng bỏ khỏi đề sau.
@@ -373,9 +390,9 @@ function renderExam() {
   }
   const last = S.lastExam ? `<p class="note">Lần thi gần nhất (${esc(S.lastExam.date)}): ${S.lastExam.score}/${S.lastExam.total} câu, ${S.lastExam.pct}%.</p>` : '';
   const left = {}; EXAM_PARTS.forEach(([p]) => { left[p] = examPool(p).length; });
-  const remain = left.A + left.B + left.C, passed = QS.filter(q => S.examOk[q.id]).length;
+  const remain = EXAM_PARTS.reduce((s, [p]) => s + left[p], 0), passed = QS.filter(q => S.examOk[q.id]).length;
   const pool = `<div class="pool"><p>${remain
-    ? `Còn <b>${remain}/${QS.length}</b> câu chưa làm đúng (A ${left.A} · B ${left.B} · C ${left.C}).`
+    ? `Còn <b>${remain}/${QS.length}</b> câu chưa làm đúng (${EXAM_PARTS.map(([p]) => p + ' ' + left[p]).join(' · ')}).`
     : `Đã làm đúng cả ${QS.length} câu.`}</p>
     <button class="ghost" data-act="exam-pool-reset"${passed ? '' : ' disabled'}>Làm lại từ đầu</button></div>`;
   work.innerHTML = `<h2>Thi thử</h2><p class="lead">Rút ngẫu nhiên, bấm giờ, nộp bài mới chấm. Câu đã làm đúng sẽ không bị rút lại.</p>${last}${pool}
@@ -388,7 +405,7 @@ function renderExam() {
     e.preventDefault();
     const n = id => Math.max(0, Math.floor(+$('#' + id).value || 0));
     const pick = (p, k) => shuffle(examPool(p)).slice(0, k).sort(natural);
-    const ids = [...pick('A', n('nA')), ...pick('B', n('nB')), ...pick('C', n('nC'))].sort(byOrder);
+    const ids = EXAM_PARTS.flatMap(([p]) => pick(p, n('n' + p))).sort(byOrder);
     if (!ids.length) return;
     S.exam = { ids, start: Date.now(), minutes: Math.max(5, n('mins')), ans: {}, choice: {}, result: null };
     save(); location.hash = '#' + ids[0];
@@ -396,7 +413,7 @@ function renderExam() {
 }
 function submitExam() {
   if (!examActive()) return;
-  const needEngine = S.exam.ids.some(id => { const q = byId.get(id); return (q.part === 'B' || q.part === 'C') && gradable(q) && (S.exam.ans[id] || '').trim(); });
+  const needEngine = S.exam.ids.some(id => { const q = byId.get(id); return q.part !== 'A' && gradable(q) && (S.exam.ans[id] || '').trim(); });
   const finish = () => {
     const res = {};
     for (const id of S.exam.ids) {
@@ -423,7 +440,7 @@ function submitExam() {
       if (r.status === 'ok') S.examOk[id] = true; else delete S.examOk[id];
       const q = byId.get(id);
       if (q.part === 'A' && S.exam.choice[id]) S.choice[id] = S.exam.choice[id];
-      if ((q.part === 'B' || q.part === 'C') && S.exam.ans[id] && !(S.ans[id] || '').trim()) S.ans[id] = S.exam.ans[id];
+      if (q.part !== 'A' && S.exam.ans[id] && !(S.ans[id] || '').trim()) S.ans[id] = S.exam.ans[id];
     }
     save();
     if (location.hash === '#exam') route(); else location.hash = '#exam';
@@ -478,7 +495,7 @@ function route() {
   $$('.tools a').forEach(a => a.setAttribute('aria-current', String(a.getAttribute('href') === '#' + h)));
   if (byId.has(h)) { S.last = h; save(); renderQuestion(byId.get(h)); }
   else if (VIEWS[h]) VIEWS[h]();
-  else { const id = byId.has(S.last) ? S.last : 'B1'; history.replaceState(null, '', '#' + id); renderQuestion(byId.get(id)); }
+  else { const id = byId.has(S.last) ? S.last : 'C1'; history.replaceState(null, '', '#' + id); renderQuestion(byId.get(id)); }
   renderSheet(); renderStats();
   window.scrollTo({ top: 0 });
   const t = $('#sheetToggle'); if (t) t.textContent = byId.has(location.hash.slice(1)) ? 'Phiếu trả lời · ' + location.hash.slice(1) : 'Phiếu trả lời';
@@ -529,7 +546,7 @@ document.addEventListener('click', e => {
       if (b.dataset.armed) { S.exam = null; save(); location.hash = '#exam'; route(); }
       else { b.dataset.armed = '1'; b.textContent = 'Bấm lần nữa để bỏ bài thi'; }
       break;
-    case 'exam-exit': exitExam(); location.hash = '#' + (S.last && byId.has(S.last) ? S.last : 'B1'); break;
+    case 'exam-exit': exitExam(); location.hash = '#' + (S.last && byId.has(S.last) ? S.last : 'C1'); break;
     case 'exam-new': exitExam(); route(); break;
     case 'exam-self': examSelf(b.dataset.id, b.dataset.v); renderExamResult(); renderSheet(); renderStats(); break;
     case 'exam-pool-reset':
