@@ -11,11 +11,13 @@ D.parts.forEach(p => p.groups.forEach(g => groupName.set(g.id, g.name.replace(/^
 /* ---------- mức độ: cơ bản / nâng cao ---------- */
 // Cơ bản: kiến thức nền đề nào cũng hỏi. Gồm truy vấn một tầng (lọc, JOIN, GROUP BY / HAVING, subquery so với MAX/AVG,
 // IN, NOT EXISTS) và DDL/DML thường (CREATE, ALTER, UPDATE, DELETE, INSERT … SELECT, VIEW, INDEX).
-// Nâng cao: bẫy hoặc chi tiết riêng của SQL Server; subquery tương quan theo nhóm; phép chia; gộp hai tầng; CTE,
-// window function, PIVOT, báo cáo nhiều bước; procedure, function, trigger, transaction.
+// Nâng cao: bẫy hoặc chi tiết riêng của SQL Server; PIVOT, lũy kế, LAG, tỷ trọng, báo cáo kho nhiều bước;
+// procedure, function, trigger, transaction.
+// Phần C: các dạng hay gặp trong đề thực tập (subquery tương quan theo nhóm, phép chia, gộp hai tầng, top N /
+// cao thứ N, top 1 mỗi nhóm, CASE xếp hạng: C28–C39, C44) được tính là Cơ bản.
 const ADVANCED = new Set(('A6 A8 A9 A10 A12 A19 A22 A23 A24 A25 A26 A27 A28 A32 A33 A35 A39 A40 A42 A43 A47 A50 A52 '
   + 'B9 B10 B11 B12 B13 B14 '
-  + 'C28 C29 C31 C33 C34 C35 C37 C38 C39 C40 C41 C42 C43 C44 C45 C46 '
+  + 'C40 C41 C42 C43 C45 C46 '
   + 'D8 D9 D10 D11').split(' '));
 const LEVELS = [['basic', 'Cơ bản'], ['adv', 'Nâng cao']];
 const levelOf = q => ADVANCED.has(q.id) ? 'adv' : 'basic';
@@ -259,7 +261,7 @@ function renderSql(q, exam) {
   if (q.check && q.check.note) h += `<p class="note">${q.check.note}</p>`;
   if (!g && !exam) h += `<p class="note">Câu này không chấm tự động được: làm bài, xem đáp án rồi tự chấm.</p>`;
   if (exam) h += `<p class="note exam">Đang thi thử: không chạy, không xem đáp án. Bài làm tự lưu.</p>`;
-  h += schemaHtml();
+  h += schemaHtml(q);
   // Câu viết lời (thiết kế, chuẩn hóa…): không có gì để chạy, chỉ viết bài rồi xem đáp án.
   const text = q.mode === 'text';
   h += text ? editorHtml('sql', val, '', 'Bài làm', 'Viết câu trả lời: bảng, khóa chính, khóa ngoại, quan hệ…')
@@ -322,12 +324,14 @@ function decorateCode(root, q) {
   });
   onEngine();
 }
-/* Lược đồ CSDL luôn hiện dưới đề, như đề thi giấy; bấm tên bảng để xem dữ liệu. */
-function schemaHtml() {
-  const li = D.schema.tables.map(t => `<li><button class="tname" data-act="tbl" data-t="${t.name}" aria-expanded="false">${t.name}</button><span class="tcols">(${t.cols.map(c =>
+/* Lược đồ CSDL luôn hiện dưới đề, như đề thi giấy; bấm tên bảng để xem dữ liệu.
+   Câu truy vấn (phần C) chỉ hiện các bảng mà đáp án dùng (q.tables); các phần khác hiện đủ CSDL. */
+function schemaHtml(q) {
+  const only = q && q.tables && q.tables.length ? new Set(q.tables) : null;
+  const li = D.schema.tables.filter(t => !only || only.has(t.name)).map(t => `<li><button class="tname" data-act="tbl" data-t="${t.name}" aria-expanded="false">${t.name}</button><span class="tcols">(${t.cols.map(c =>
     (c.pk ? `<u>${c.name}</u>` : c.name) + (c.fk ? `<i> → ${c.fk}</i>` : '')).join(', ')})</span></li>`).join('');
   const c = !!S.schemaCollapsed;
-  return `<section class="schema${c ? ' collapsed' : ''}" aria-label="Lược đồ CSDL mẫu"><div class="schemahead"><b>CSDL</b><span class="hint">Gạch chân: khóa chính · →: khóa ngoại · bấm tên bảng để xem dữ liệu</span>` +
+  return `<section class="schema${c ? ' collapsed' : ''}" aria-label="Lược đồ CSDL mẫu"><div class="schemahead"><b>${only ? 'Bảng cần dùng' : 'CSDL'}</b><span class="hint">Gạch chân: khóa chính · →: khóa ngoại · bấm tên bảng để xem dữ liệu</span>` +
     `<button class="ghost small" data-act="schema-toggle" aria-expanded="${!c}">${c ? 'Hiện lược đồ' : 'Thu gọn'}</button></div><ul>${li}</ul><div class="tdata" hidden></div></section>`;
 }
 function toggleTable(b) {
